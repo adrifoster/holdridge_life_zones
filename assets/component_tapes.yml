@@ -1,0 +1,21 @@
+lnd:
+  monthly:
+    dir: month_1
+    tape: h0
+  daily:
+    dir: day_1
+    tape: h5
+  hourly:
+    dir: hour_3
+    tape: h7
+  yearly:
+    dir: day_365
+    tape: h3
+atm:
+  monthly:
+    dir: month_1
+    tape: h0
+  daily:
+    dir: day_1
+    tape: h1
+    

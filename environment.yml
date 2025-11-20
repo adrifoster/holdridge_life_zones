@@ -1,0 +1,19 @@
+name: hlz_env
+channels:
+  - conda-forge
+  - defaults
+dependencies:
+  - python=3.11
+  - dask
+  - numpy
+  - xarray
+  - pandas
+  - matplotlib
+  - dask-jobqueue
+  - scipy
+  - yaml
+  - cartopy
+  - xesmf
+  - pip
+  - pip:
+      - haversine
