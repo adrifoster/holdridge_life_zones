@@ -3,3 +3,4 @@ plots/
 .DS_Store
 __pycache__/
 .ipynb_checkpoints/
+holdridge_life_zones.egg-info/

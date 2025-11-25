@@ -6,7 +6,7 @@ import dask
 from scipy.stats import linregress
 from collections import Counter
 import pandas as pd
-import math
+from scipy.spatial import cKDTree
 import gc
 
 _TEMP_LIMITS = [0.375, 3, 6, 12, 24]
@@ -1628,38 +1628,86 @@ def get_change_prob(ds, tol=0.10):
 
     return sure_change, stable, 100 - (sure_change + stable)
 
-def get_climate_space_points(hlz_ens, var, lens_clim, biome_int, base_year, year):
+def get_climate_space_points(hlz_ens, var, lens_clim, slope_dat, trend_dat, biome_int, base_year, year):
 
+    # select year for data
     hlz_ens_year = hlz_ens.sel(year=base_year)
     dat_year = lens_clim.sel(year=year)
-
+    hlz_ens_y2 = hlz_ens.sel(year=year)
+    
+    # loop across ensembles
     ensembles = np.unique(hlz_ens.ensemble.values)
-
     data_frames = []
     for ensemble in ensembles:
+        
+        # subset to this ensemble only
         hlz_sub = hlz_ens_year.sel(ensemble=ensemble)
+        hlz_sub_y2 = hlz_ens_y2.sel(ensemble=ensemble)
         dat_year_sub = dat_year.sel(ensemble=ensemble)
+        slope_sub = slope_dat.sel(ensemble=ensemble)
 
-        mask = (hlz_sub[var] == biome_int)        
+        # mask to this biome
+        mask = (hlz_sub[var] == biome_int)
+        
+        # get temperature, precip, and aridity data   
+        hlz_y2 =   hlz_sub_y2[var].where(mask)   
         temp = dat_year_sub.biotemperature.where(mask)
         precip = dat_year_sub.precipitation.where(mask)
         arid = dat_year_sub.pet_ratio_pm.where(mask)
+        temp_slope = slope_sub.temperature.where(mask)
+        precip_slope = slope_sub.precipitation.where(mask)
+        arid_slope = slope_sub.aridity.where(mask)
+        s2n_temp = trend_dat.s2n_temp.where(mask)
+        s2n_precip = trend_dat.s2n_precip.where(mask)
+        s2n_arid = trend_dat.s2n_arid.where(mask)
         
+        # bundle into dataset
         ds = xr.Dataset({
             "temp": temp,
             "precip": precip,
-            "arid": arid
+            "arid": arid,
+            "temp_slope": temp_slope,
+            "precip_slope": precip_slope,
+            "arid_slope": arid_slope,
+            "s2n_temp": s2n_temp,
+            "s2n_precip": s2n_precip,
+            "s2n_arid": s2n_arid,
+            "hlz_y2": hlz_y2
         })
         
+        # turn into data frame
         ds_stacked = ds.stack(p=("lat", "lon")).dropna("p")
-        
-        df = ds_stacked.drop_vars(['p', 'lat', 'lon']).to_dataframe().reset_index()
-        df = df.drop(columns=['p', 'area', 'landmask', 'landfrac', 'land_area', 'time', 'variable'])
+        df = ds_stacked.to_dataframe().drop(columns=['lon', 'lat']).reset_index()
+        df = df.drop(columns=['area', 'landmask', 'landfrac', 'land_area', 'time', 'variable'])
         df['ensemble'] = ensemble
         df['zone'] = biome_int
+        
+        # append to list
         data_frames.append(df)
         
     return pd.concat(data_frames)
+
+def get_climate_space_points_2years(hlz_ens, var, lens_clim, slope_dat, trend_dat, biome_int, year1, year2):
+    
+    points_y1 = get_climate_space_points(hlz_ens, var, lens_clim, slope_dat, trend_dat, biome_int, year1, year1)
+    points_y1['year'] = year1
+    points_y2 = get_climate_space_points(hlz_ens, var, lens_clim, slope_dat, trend_dat, biome_int, year1, year2)
+    points_y2['year'] = year2
+    
+    return pd.concat([points_y1, points_y2])
+
+
+def get_all_clim_spaces(hlz_ens, var, lens_clim, slope_dat, trend_dat, biome_ints, year1, year2):
+    
+    data = []
+    for biome_int in biome_ints:
+        points_y1 = get_climate_space_points(hlz_ens, var, lens_clim, slope_dat, trend_dat, biome_int, year1, year1)
+        points_y1['year'] = year1
+        points_y2 = get_climate_space_points(hlz_ens, var, lens_clim, slope_dat, trend_dat, biome_int, year1, year2)
+        points_y2['year'] = year2
+        data.append(pd.concat([points_y1, points_y2]))
+    
+    return pd.concat(data)
 
 def get_slope_means(ds_slope):
     
@@ -1676,3 +1724,178 @@ def get_slope_sds(ds_slope):
     aridity_slope_sd = (ds_slope.aridity).std(dim='ensemble')
 
     return biotemp_slope_sd, precip_slope_sd, aridity_slope_sd
+
+def bundle_trend_data(slope_dat_245, slope_dat_370, slope_dat_585,
+                     trend_dat_245, trend_dat_370, trend_dat_585):
+    scenarios = ["ssp245", "ssp370", "ssp585"]
+
+    mn = {
+        "ssp245": get_slope_means(slope_dat_245),
+        "ssp370": get_slope_means(slope_dat_370),
+        "ssp585": get_slope_means(slope_dat_585),
+    }
+    
+    sd = {
+        "ssp245": get_slope_sds(slope_dat_245),
+        "ssp370": get_slope_sds(slope_dat_370),
+        "ssp585": get_slope_sds(slope_dat_585),
+    }
+    
+    trend_mean = {
+        "ssp245": trend_dat_245.climate_trend.mean(dim='ensemble'),
+        "ssp370": trend_dat_370.climate_trend.mean(dim='ensemble'),
+        "ssp585": trend_dat_585.climate_trend.mean(dim='ensemble'),
+    }
+    
+    trend_sd = {
+        "ssp245": trend_dat_245.climate_trend.std(dim='ensemble'),
+        "ssp370": trend_dat_370.climate_trend.std(dim='ensemble'),
+        "ssp585": trend_dat_585.climate_trend.std(dim='ensemble'),
+    }
+    
+    ds = xr.Dataset(
+        {
+            "biotemp_mean": xr.concat([mn[s][0] for s in scenarios], dim="scenario"),
+            "precip_mean": xr.concat([mn[s][1] for s in scenarios], dim="scenario"),
+            "arid_mean": xr.concat([mn[s][2] for s in scenarios], dim="scenario"),
+            "biotemp_sd": xr.concat([sd[s][0] for s in scenarios], dim="scenario"),
+            "precip_sd": xr.concat([sd[s][1] for s in scenarios], dim="scenario"),
+            "arid_sd": xr.concat([sd[s][2] for s in scenarios], dim="scenario"),
+            "trend_mean": xr.concat([trend_mean[s] for s in scenarios], dim="scenario"),
+            "trend_sd": xr.concat([trend_sd[s] for s in scenarios], dim="scenario"),
+        },
+        coords={"scenario": scenarios},
+    )
+    ds['s2n_trend'] = np.abs(ds.trend_mean)/ds.trend_sd
+    ds['s2n_temp'] = np.abs(ds.biotemp_mean)/ds.biotemp_sd
+    ds['abs_precip_trend'] = np.abs(ds.precip_mean)
+    ds['abs_arid_trend'] = np.abs(ds.arid_mean)
+    ds['s2n_precip'] = np.abs(ds.precip_mean)/ds.precip_sd
+    ds['s2n_arid'] = np.abs(ds.arid_mean)/ds.arid_sd
+    
+
+    return ds
+
+def calculate_fractions(trend_dat):
+    T_frac = trend_dat.T_frac.mean(dim='ensemble').where(trend_dat.lat > -60)
+    P_frac = trend_dat.P_frac.mean(dim='ensemble').where(trend_dat.lat > -60)
+    A_frac = trend_dat.A_frac.mean(dim='ensemble').where(trend_dat.lat > -60)
+    
+    return T_frac, P_frac, A_frac
+
+def sph2cart(lat, lon):
+    """Convert lat/lon in degrees to 3D Cartesian coordinates on unit sphere."""
+    lat_r = np.radians(lat)
+    lon_r = np.radians(lon)
+    x = np.cos(lat_r) * np.cos(lon_r)
+    y = np.cos(lat_r) * np.sin(lon_r)
+    z = np.sin(lat_r)
+    return np.vstack((x, y, z)).T
+
+
+def compute_displacement(hlz_ds, variable, ensemble, zones, year0=2000,
+                         year1=2095, max_distance_km=5000):
+    
+    z0 = hlz_ds[variable].sel(year=year0).sel(ensemble=ensemble)
+    z1 = hlz_ds[variable].sel(year=year1).sel(ensemble=ensemble)
+
+    # extract lat/lon arrays, adjusting lon to [-180, 180]
+    mask = (hlz_ds.landmask == 1) & (hlz_ds.lat > -60)
+    lats = z0.lat.values
+    lons = np.where(z0.lon.values > 180, z0.lon.values - 360, z0.lon.values)
+
+    displacement_km = np.full(z0.shape, 9999, dtype=float)
+
+    for zone in zones:
+        
+        # origin and destination masks for this zone
+        origin_mask = (z0 == zone) & mask
+        dest_mask = (z1 == zone) & mask
+
+        if dest_mask.sum() == 0:
+            continue
+
+        # get coordinate pairs for origins and destinations
+        origin_idx = np.argwhere(origin_mask.values)
+        dest_idx = np.argwhere(dest_mask.values)
+        if len(origin_idx) == 0:
+            continue
+
+        origin_pts = [(float(lats[i]), float(lons[j])) for i, j in origin_idx]
+        dest_pts = [(float(lats[i]), float(lons[j])) for i, j in dest_idx]
+
+        # convert to 3D Cartesian coords
+        origin_cart = sph2cart(*zip(*origin_pts))
+        dest_cart = sph2cart(*zip(*dest_pts))
+
+        # build KDTree of destinations
+        tree = cKDTree(dest_cart)
+
+        # query nearest neighbor for each origin
+        chord_dists, _ = tree.query(origin_cart, k=1)
+
+        # convert chord length to great circle distance
+        R = 6371.0  # Earth radius km
+        gc_dists = 2 * R * np.arcsin(np.clip(chord_dists / 2, -1, 1))
+        gc_dists_capped = np.minimum(gc_dists, max_distance_km)
+
+        for (i, j), d in zip(origin_idx, gc_dists_capped):
+            displacement_km[i, j] = d
+    
+    disp_da = xr.DataArray(displacement_km, coords=z0.coords,
+                           dims=z0.dims, name="dist")
+    return disp_da
+    
+def calc_migration_distance(hlz_ens, var, indices, max_distance_km=1000):
+    ensembles = hlz_ens.ensemble.values
+    change_dat = []
+    for ens in ensembles:
+        displacement_ds = compute_displacement(hlz_ens, var, ens, indices,
+                                               max_distance_km=max_distance_km)
+        change_dat.append(displacement_ds)
+    disp_ens = xr.concat(change_dat, dim="ensemble")
+    disp_ens = disp_ens.assign_coords(ensemble=hlz_ens.ensemble.values)
+    
+    return disp_ens
+
+def get_average_climate_space_points(hlz_ens, average_slope, var, biome_ints):
+
+    data_lists = []
+    for biome_int in biome_ints:
+        hlz_ens_year = hlz_ens.sel(year=2000)
+        
+        mask = (hlz_ens_year[var] == biome_int)
+        temp_slope = average_slope.temperature.where(mask)
+        precip_slope = average_slope.precipitation.where(mask)
+        arid_slope = average_slope.aridity.where(mask)
+        
+        ds = xr.Dataset({
+        "temp_slope": temp_slope,
+        "precip_slope": precip_slope,
+        "arid_slope": arid_slope,
+        })
+        ds_stacked = ds.stack(p=("lat", "lon")).dropna("p")
+        df = ds_stacked.to_dataframe().drop(columns=['lon', 'lat']).reset_index()
+        df = df.drop(columns=['area', 'landmask', 'landfrac', 'land_area', 'time', 'variable'])
+        df['zone'] = biome_int
+        data_lists.append(df)
+
+    return pd.concat(data_lists)
+
+def get_prob_exceedance_area(lens_clim, exceed_dat):
+    
+    land_weight = lens_clim.land_area.where(lens_clim.landfrac > 0)
+    land_weight = land_weight.where(land_weight.lat > -60.0)
+    total_area = land_weight.sum()
+
+    dat = exceed_dat*land_weight
+    dat = dat.chunk({'lat': 48, 'lon': 48, 'year': 50})
+    dsum = dat.sum(dim=['lat', 'lon'])/total_area
+    dsum_prop = dsum.mean(dim='ensemble')
+    sd_prop = dsum.std(dim='ensemble')
+
+    df = pd.DataFrame({'sum_exceed': dsum_prop,
+                  'sd_exceed': sd_prop})
+    df['year'] = dsum_prop.year.values
+
+    return df

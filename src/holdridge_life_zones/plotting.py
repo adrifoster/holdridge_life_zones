@@ -9,6 +9,7 @@ import cartopy.crs as ccrs
 import cartopy.feature as cfeature
 import matplotlib.patches as mpatches
 import matplotlib.colors as mcolors
+from matplotlib.colors import BoundaryNorm
 from matplotlib.patches import Patch
 
 _TEMP_COLS =  ['#1C3899', '#356CB2', '#50ACCC', '#A2E5D7', '#E5EAA8', 
@@ -387,8 +388,9 @@ def plot_zones(land_area_means, land_area_sds, zones, color_dict, title):
         ax.set_visible(False)
     plt.tight_layout()
     
-def plot_biotemperature(dat, sealevel=False):
-    temp_levels = [0.0, 0.375, 0.75, 1.5, 3.0, 6.0, 12.0, 24.0, 30.0]
+def plot_biotemperature(dat, sealevel=False,
+                        temp_levels=[0.0, 0.375, 0.75, 1.5, 3.0, 6.0, 12.0, 24.0, 30.0],
+                        label='Biotemperature'):
     norm, cmap = get_normalized_palette(_TEMP_COLS, temp_levels)
     figure, ax = plt.subplots(1, 1, figsize=(13, 6),
                             subplot_kw=dict(projection=ccrs.Robinson()),
@@ -398,7 +400,7 @@ def plot_biotemperature(dat, sealevel=False):
     if sealevel:
         cbar.set_label("Sealevel Biotemperature (ºC)", size=12, fontweight="bold")
     else:
-        cbar.set_label("Biotemperature (ºC)", size=12, fontweight="bold")
+        cbar.set_label(f"{label} (ºC)", size=12, fontweight="bold")
     ax.gridlines(draw_labels=True, dms=True, x_inline=False, y_inline=False)
     ax.set_extent([-180, 180, -60, 90], crs=ccrs.PlateCarree())
     
@@ -515,7 +517,7 @@ def plot_land_area_change(df, zones):
             x=x, y=y, yerr=row['std']*2,
             fmt='none', ecolor='k', elinewidth=1.5, capsize=2
         )
-    plt.ylabel("Zone Area (km$^2$ x10$^6$)")
+    plt.ylabel("Land Area (km$^2$ x10$^6$)")
     plt.xlabel('')
     plt.xticks(rotation=45, ha="right")
     handles, labels = ax.get_legend_handles_labels()
@@ -553,8 +555,8 @@ def plot_heatmap(heatmap_data, show_1to1=False, highlight_df=None):
                 r = row_labels.index(s)
                 c = col_labels.index(t)
                 ax.scatter(
-                    c + 0.5,
-                    r + 0.5,
+                    c+0.5,
+                    r+0.5,
                     s=100,
                     facecolor="none",
                     edgecolor="red",
@@ -565,15 +567,18 @@ def plot_heatmap(heatmap_data, show_1to1=False, highlight_df=None):
     plt.xlabel('Target Zone')
     plt.tight_layout()
     
-def plot_climate_speed(da):
-    figure, ax = plt.subplots(1, 1, figsize=(13, 6),
+def plot_climate_speed(das, titles):
+    figure, axes = plt.subplots(3, 1, figsize=(20, 10),
                           subplot_kw=dict(projection=ccrs.Robinson()),
                           layout="compressed")
-    pcm = map_function(ax, da, None, cmap='jet', vmin=0.0, vmax=1)
+    axes = axes.flatten()
+    for i, ax in enumerate(axes):
+        pcm = map_function(ax, das[i], None, cmap='jet', vmin=0.0, vmax=1)
+        ax.gridlines(draw_labels=True, dms=True, x_inline=False, y_inline=False)
+        ax.set_extent([-180, 180, -60, 90], crs=ccrs.PlateCarree())
+        ax.set_title(titles[i])
     cbar = figure.colorbar(pcm, ax=ax, shrink=0.5, orientation="horizontal")
     cbar.set_label("Climate Speed", size=12, fontweight="bold")
-    ax.gridlines(draw_labels=True, dms=True, x_inline=False, y_inline=False)
-    ax.set_extent([-180, 180, -60, 90], crs=ccrs.PlateCarree())
     
 def plot_trend(da, nyrs, label, units, cmap, vmin=None, vmax=None):
     figure, ax = plt.subplots(1, 1, figsize=(13, 6),
@@ -584,6 +589,19 @@ def plot_trend(da, nyrs, label, units, cmap, vmin=None, vmax=None):
     cbar.set_label(f"{label} Change ({units})", size=12, fontweight="bold")
     ax.gridlines(draw_labels=True, dms=True, x_inline=False, y_inline=False)
     ax.set_extent([-180, 180, -60, 90], crs=ccrs.PlateCarree())
+    
+def plot_trends(das, titles, nyrs, label, units, cmap, vmin=None, vmax=None):
+    figure, axes = plt.subplots(3, 1, figsize=(20, 10),
+                          subplot_kw=dict(projection=ccrs.Robinson()),
+                          layout="compressed")
+    axes = axes.flatten()
+    for i, ax in enumerate(axes):
+        pcm = map_function(ax, das[i]*nyrs, None, cmap=cmap, vmin=vmin, vmax=vmax)
+        ax.gridlines(draw_labels=True, dms=True, x_inline=False, y_inline=False)
+        ax.set_extent([-180, 180, -60, 90], crs=ccrs.PlateCarree())
+        ax.set_title(titles[i])
+    cbar = figure.colorbar(pcm, ax=ax, shrink=0.5, orientation="horizontal")
+    cbar.set_label(f"{label} Change ({units})", size=12, fontweight="bold")
 
 def modify_cmap(cmap_name, bounds):
     # grab the original colormap
@@ -606,3 +624,96 @@ def plot_s2n(da, cmap, label, vmin=0, vmax=5):
     cbar.set_label(label, size=12, fontweight="bold")
     ax.gridlines(draw_labels=True, dms=True, x_inline=False, y_inline=False)
     ax.set_extent([-180, 180, -60, 90], crs=ccrs.PlateCarree())
+    
+def plot_s2ns(das, titles, cmap, label, vmin=0, vmax=5):
+    figure, axes = plt.subplots(3, 1, figsize=(20, 10),
+                          subplot_kw=dict(projection=ccrs.Robinson()),
+                          layout="compressed")
+    axes = axes.flatten()
+    for i, ax in enumerate(axes):
+        pcm = map_function(ax, das[i], None, cmap=cmap, vmin=vmin, vmax=vmax)
+        ax.gridlines(draw_labels=True, dms=True, x_inline=False, y_inline=False)
+        ax.set_extent([-180, 180, -60, 90], crs=ccrs.PlateCarree())
+        ax.set_title(titles[i])
+    cbar = figure.colorbar(pcm, ax=ax, shrink=0.5, orientation="horizontal")
+    cbar.set_label(label, size=12, fontweight="bold")
+    
+def plot_it(da, vmin=None, vmax=None, cmap='viridit'):
+        
+    figure, ax = plt.subplots(1, 1, figsize=(13, 6),
+                        subplot_kw=dict(projection=ccrs.Robinson()),
+                        layout="compressed")
+    pcm = map_function(ax, da, None, cmap=cmap, vmin=vmin,
+                       vmax=vmax)
+    ax.gridlines(draw_labels=True, dms=True, x_inline=False, y_inline=False)
+    ax.set_extent([-180, 180, -60, 90], crs=ccrs.PlateCarree())
+    cbar = figure.colorbar(pcm, ax=ax, shrink=0.5, orientation="horizontal")
+    
+def plot_migration_speed(disp_speed):
+    
+    bins = [0, 25, 50, 100, 200, 400, 800, 1000]
+    norm = BoundaryNorm(bins, ncolors=plt.cm.plasma.N)
+    
+    figure, ax = plt.subplots(1, 1, figsize=(13, 6),
+                            subplot_kw=dict(projection=ccrs.Robinson()),
+                            layout="compressed")
+    ax.coastlines()
+    ax.add_feature(
+        cfeature.NaturalEarthFeature("physical", "ocean", "110m", facecolor="white")
+    )
+    pcm = ax.pcolormesh(
+        disp_speed.lon,
+        disp_speed.lat,
+        disp_speed,
+        transform=ccrs.PlateCarree(),
+        shading="auto",
+        cmap='plasma',
+        norm=norm,
+    )
+    ax.gridlines(draw_labels=True, dms=True, x_inline=False, y_inline=False)
+    ax.set_extent([-180, 180, -60, 90], crs=ccrs.PlateCarree())
+    cbar = figure.colorbar(pcm, ax=ax, shrink=0.5, orientation="horizontal")
+    cbar.set_label("Required Migration Speed (km/century)", size=12, fontweight="bold")
+    
+def plot_migration_speeds(das, titles):
+    
+    bins = [0, 25, 50, 100, 200, 400, 800, 1000]
+    norm = BoundaryNorm(bins, ncolors=plt.cm.plasma.N)
+    
+    figure, axes = plt.subplots(3, 1, figsize=(20, 10),
+                          subplot_kw=dict(projection=ccrs.Robinson()),
+                          layout="compressed")
+    axes = axes.flatten()
+    for i, ax in enumerate(axes):
+        ax.coastlines()
+        ax.add_feature(
+            cfeature.NaturalEarthFeature("physical", "ocean", "110m", facecolor="white")
+        )
+        pcm = ax.pcolormesh(
+            das[i].lon,
+            das[i].lat,
+            das[i],
+            transform=ccrs.PlateCarree(),
+            shading="auto",
+            cmap='plasma',
+            norm=norm,
+        )
+        ax.gridlines(draw_labels=True, dms=True, x_inline=False, y_inline=False)
+        ax.set_extent([-180, 180, -60, 90], crs=ccrs.PlateCarree())
+        ax.set_title(titles[i])
+    cbar = figure.colorbar(pcm, ax=ax, shrink=0.5, orientation="horizontal")
+    cbar.set_label("Required Migration Speed (km century$^{-1}$)", size=12, fontweight="bold")
+
+
+def plot_temp_exceedance(das, titles, label, vmin=0, vmax=1):
+    figure, axes = plt.subplots(3, 1, figsize=(20, 10),
+                          subplot_kw=dict(projection=ccrs.Robinson()),
+                          layout="compressed")
+    axes = axes.flatten()
+    for i, ax in enumerate(axes):
+        pcm = map_function(ax, das[i], None, cmap='viridis', vmin=vmin, vmax=vmax)
+        ax.gridlines(draw_labels=True, dms=True, x_inline=False, y_inline=False)
+        ax.set_extent([-180, 180, -60, 90], crs=ccrs.PlateCarree())
+        ax.set_title(titles[i])
+    cbar = figure.colorbar(pcm, ax=ax, shrink=0.5, orientation="horizontal")
+    cbar.set_label(label, size=12, fontweight="bold")

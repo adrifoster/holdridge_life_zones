@@ -6,7 +6,7 @@ import xesmf as xe
 from dataclasses import dataclass
 from .config import get_tape, get_top_dir, get_hist_member
 
-_YEAR_HIST_FIRST = 2015
+_YEAR_SSP_FIRST = 2015
 
 @dataclass
 class FieldFiles:
@@ -110,9 +110,8 @@ def get_file_dict(ensemble_member: str, field: str, ssp: str='BSSP370',
     # find all the relevant files for this set
     files = get_variable_files(ensemble_member, field, ssp, historical, frequency,
                                 component)
-
-    # append the file path to the correct year
     file_paths = {}
+
     for file in files:
         # isolate years from the file name
         year_string = file.split(field)[-1]
@@ -129,8 +128,8 @@ def get_file_dict(ensemble_member: str, field: str, ssp: str='BSSP370',
 
 def get_lens2_files(ensembles: list[str], field: str, first_year: int,
               last_year: int, ssp: str='BSSP370', frequency: str='monthly', 
-              component: str='lnd') -> tuple[list[str], list[str]]:
-    """Return full list of all files needed for specific input requirements
+              component: str='lnd') -> tuple[list[list[str]], list[str]]:
+    """Return file lists and valid ensembles for the given configuration.
 
     Args:
         ensemble_member (str): ensemble member
@@ -142,7 +141,7 @@ def get_lens2_files(ensembles: list[str], field: str, first_year: int,
         component (str, optional): component name. Defaults to 'lnd'.
 
     Returns:
-        tuple[list[str], list[str]]: list of files and list of valid ensembles
+        tuple[list[list[str]], list[str]]: list of files and list of valid ensembles
     """
     
     years = np.arange(first_year, last_year + 1)
@@ -150,34 +149,37 @@ def get_lens2_files(ensembles: list[str], field: str, first_year: int,
     valid_ensembles = []
 
     # loop through ensembles and pull in correct files
-    for ensemble_member in ensembles:        
-        ensemble_files = []
+    for ensemble_member in ensure_list(ensembles):        
+        member_files = []
         last_file = None
         file_paths = {}
         
-        # loop through requested years
         for year in years:
-            # update filepaths if needed
-            if not file_paths or year == _YEAR_HIST_FIRST:
-                historical = year < _YEAR_HIST_FIRST
+            
+            needs_new_dict = not file_paths or year == _YEAR_SSP_FIRST
+            if needs_new_dict:
+                
+                # determine whether this year belongs to historical
+                historical = year < _YEAR_SSP_FIRST
+                
+                # special rules around historical requests with non-370 SSPs
                 if historical and ssp != 'BSSP370':
-                    ensemble = get_hist_member(ssp, ensemble_member)
+                    mapped_ensemble = get_hist_member(ssp, ensemble_member)
                     scenario = 'BSSP370'
                 else:
-                    ensemble = ensemble_member
+                    mapped_ensemble = ensemble_member
                     scenario = ssp
-                file_paths = get_file_dict(ensemble, field, scenario, historical,
+                file_paths = get_file_dict(mapped_ensemble, field, scenario, historical,
                                            frequency, component)
 
-            # add file if it exists and is new
-            if year in file_paths:
-                file = file_paths[year]
-                if file != last_file:
-                    ensemble_files.append(file)
-                    last_file = file
+            # pull file for this year if available
+            path = file_paths.get(year)
+            if path and path != last_file:
+                    member_files.append(path)
+                    last_file = path
 
-        if ensemble_files:
-            all_files.append(ensemble_files)
+        if member_files:
+            all_files.append(member_files)
             valid_ensembles.append(ensemble_member)
 
     return all_files, valid_ensembles
@@ -213,7 +215,8 @@ def preprocess_lats(ds: xr.Dataset) -> xr.Dataset:
 def ensure_list(x):
     return x if isinstance(x, (list, tuple)) else [x]
 
-def collect_field_files(ensembles, field, first_year, last_year, ssp, frequency, component) -> FieldFiles:
+def collect_field_files(ensembles: list[str], field: str, first_year: int, last_year: int,
+                        ssp: str, frequency: str, component: str) -> FieldFiles:
     files, valid_ensembles = get_lens2_files(
         ensembles, field, first_year, last_year, ssp, frequency, component
     )
