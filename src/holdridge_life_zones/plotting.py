@@ -67,7 +67,16 @@ def plot_one_zone(ds, y1, y2, index):
     ax.gridlines(draw_labels=True, dms=True, x_inline=False, y_inline=False)
     ax.set_extent([-180, 180, -60, 90], crs=ccrs.PlateCarree())
 
-    ax.legend(handles=legend_elements, loc="lower center", bbox_to_anchor=(0.5, -0.15), ncol=3)
+    ax.legend(
+        handles=legend_elements,
+        loc="lower center",
+        bbox_to_anchor=(0.5, -0.2),
+        ncol=3,
+        fontsize=12,
+        handlelength=1.5,
+        handleheight=1,
+        borderpad=0.7
+    )
 
 def plot_classified_change(cls):
     categories = {
@@ -513,8 +522,12 @@ def plot_land_area_change(df, zones):
     for bar, (_, row) in zip(ax.patches, df.iterrows()):
         x = bar.get_x() + bar.get_width()/2
         y = bar.get_height()
+        ym = row['mean']
+        lower = ym - row['p05']
+        upper = row['p95'] - ym
+        
         plt.errorbar(
-            x=x, y=y, yerr=row['std']*2,
+            x=x, y=y, yerr=np.array([[lower], [upper]]),
             fmt='none', ecolor='k', elinewidth=1.5, capsize=2
         )
     plt.ylabel("Land Area (km$^2$ x10$^6$)")
@@ -567,7 +580,7 @@ def plot_heatmap(heatmap_data, show_1to1=False, highlight_df=None):
     plt.xlabel('Target Zone')
     plt.tight_layout()
     
-def plot_climate_speed(das, titles):
+def plot_climate_space_change(das, titles):
     figure, axes = plt.subplots(3, 1, figsize=(20, 10),
                           subplot_kw=dict(projection=ccrs.Robinson()),
                           layout="compressed")
@@ -578,7 +591,7 @@ def plot_climate_speed(das, titles):
         ax.set_extent([-180, 180, -60, 90], crs=ccrs.PlateCarree())
         ax.set_title(titles[i])
     cbar = figure.colorbar(pcm, ax=ax, shrink=0.5, orientation="horizontal")
-    cbar.set_label("Climate Speed", size=12, fontweight="bold")
+    cbar.set_label("Climate Space Change", size=12, fontweight="bold")
     
 def plot_trend(da, nyrs, label, units, cmap, vmin=None, vmax=None):
     figure, ax = plt.subplots(1, 1, figsize=(13, 6),
@@ -638,7 +651,7 @@ def plot_s2ns(das, titles, cmap, label, vmin=0, vmax=5):
     cbar = figure.colorbar(pcm, ax=ax, shrink=0.5, orientation="horizontal")
     cbar.set_label(label, size=12, fontweight="bold")
     
-def plot_it(da, vmin=None, vmax=None, cmap='viridit'):
+def plot_it(da, vmin=None, vmax=None, cmap='viridis', sites=None):
         
     figure, ax = plt.subplots(1, 1, figsize=(13, 6),
                         subplot_kw=dict(projection=ccrs.Robinson()),
@@ -647,6 +660,16 @@ def plot_it(da, vmin=None, vmax=None, cmap='viridit'):
                        vmax=vmax)
     ax.gridlines(draw_labels=True, dms=True, x_inline=False, y_inline=False)
     ax.set_extent([-180, 180, -60, 90], crs=ccrs.PlateCarree())
+    if sites is not None:
+        ax.scatter(
+            sites["Lon"],
+            sites["Lat"],
+            color="black",
+            s=20,
+            transform=ccrs.PlateCarree(),   # tell Cartopy these are geographic coords
+            zorder=10                        # ensure they sit above the mesh
+        )
+
     cbar = figure.colorbar(pcm, ax=ax, shrink=0.5, orientation="horizontal")
     
 def plot_migration_speed(disp_speed):
@@ -675,9 +698,8 @@ def plot_migration_speed(disp_speed):
     cbar = figure.colorbar(pcm, ax=ax, shrink=0.5, orientation="horizontal")
     cbar.set_label("Required Migration Speed (km/century)", size=12, fontweight="bold")
     
-def plot_migration_speeds(das, titles):
-    
-    bins = [0, 25, 50, 100, 200, 400, 800, 1000]
+def plot_migration_speeds(das, titles, bins=[0, 25, 50, 100, 200, 400, 800, 1000]):
+
     norm = BoundaryNorm(bins, ncolors=plt.cm.plasma.N)
     
     figure, axes = plt.subplots(3, 1, figsize=(20, 10),

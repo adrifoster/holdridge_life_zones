@@ -395,27 +395,36 @@ def calculate_rolling_averages(clim_dat: xr.Dataset, rolling_time: int, start_ye
     """
     
     variables = ['biotemperature', 'frost_days', 'sealevel_temp', 'precipitation',
-                 'pet_ratio_pm', 'pet_ratio_hold', 'PET_pm']
+                 'pet_ratio_pm', 'pet_ratio_hold', 'PET_pm', 'tempC']
     for variable in variables:
         
         print(f"Processing {variable}...")
         
         if variable == 'frost_days':
-            frost_days = get_rolling_data(clim_dat[variable], rolling_time, start_year,
-                                          end_year)
-            da = get_frost_free(frost_days)
-            da.to_netcdf(os.path.join(out_dir, f'frost_free_rolling_{ssp}.nc'))
             
-            # calculate average frost-free as well
-            frost_days_av = frost_days.mean(dim='ensemble')
-            frost_free = get_frost_free(frost_days_av)
-            frost_free.to_netcdf(os.path.join(out_dir,
-                                              f'frost_free_average_rolling_{ssp}.nc'))
-            del frost_days, da, frost_days_av, frost_free
+            file_path = os.path.join(out_dir, f'frost_free_rolling_{ssp}.nc')
+            if not os.path.exists(file_path):
+                frost_days = get_rolling_data(clim_dat[variable], rolling_time, start_year,
+                                            end_year)
+                da = get_frost_free(frost_days)
+                da.to_netcdf(file_path)
+                del da, frost_days
+            
+            file_path = os.path.join(out_dir, f'frost_free_average_rolling_{ssp}.nc')
+            if not os.path.exists(file_path):
+                frost_days = get_rolling_data(clim_dat[variable], rolling_time, start_year,
+                                            end_year)
+                # calculate average frost-free as well
+                frost_days_av = frost_days.mean(dim='ensemble')
+                frost_free = get_frost_free(frost_days_av)
+                frost_free.to_netcdf(file_path)
+                del frost_days_av, frost_free, frost_days
         else:
-            da = get_rolling_data(clim_dat[variable], rolling_time, start_year, end_year)
-            da.to_netcdf(os.path.join(out_dir, f'{variable}_rolling_{ssp}.nc'))
-            del da
+            file_path = os.path.join(out_dir, f'{variable}_rolling_{ssp}.nc')
+            if not os.path.exists(file_path):
+                da = get_rolling_data(clim_dat[variable], rolling_time, start_year, end_year)
+                da.to_netcdf(file_path)
+                del da
         
         gc.collect()
         try:
@@ -714,8 +723,9 @@ def map_zone(val, mapping):
     return mapping.get(val, val)
 
 def classify_average_hlz(rolling_dir: str, holdridge_dat: pd.DataFrame,
+                         supertropical_dat: pd.DataFrame,
                          holdridge_zones: list[str], latzone_dir: str, biozone_dir: str,
-                         out_dir: str, ssp: str):
+                         out_dir: str, ssp: str, pet_type='pm'):
     """Classifies Holdridge Life Zones across an average dataset
 
     Args:
@@ -729,8 +739,10 @@ def classify_average_hlz(rolling_dir: str, holdridge_dat: pd.DataFrame,
     """
     
     biotemp = xr.open_dataset(os.path.join(rolling_dir, f'biotemperature_rolling_{ssp}.nc'))
-    pet_ratio = xr.open_dataset(os.path.join(rolling_dir, f'pet_ratio_pm_rolling_{ssp}.nc'))
+    pet_ratio_pm = xr.open_dataset(os.path.join(rolling_dir, f'pet_ratio_pm_rolling_{ssp}.nc'))
+    pet_ratio_hold = xr.open_dataset(os.path.join(rolling_dir, f'pet_ratio_hold_rolling_{ssp}.nc'))
     precip = xr.open_dataset(os.path.join(rolling_dir, f'precipitation_rolling_{ssp}.nc'))
+    tempc = xr.open_dataset(os.path.join(rolling_dir, f'tempC_rolling_{ssp}.nc'))
     frost_free = xr.open_dataset(os.path.join(rolling_dir, f'frost_free_average_rolling_{ssp}.nc'))
     latzones = xr.open_dataset(os.path.join(latzone_dir,
                                                 f'latzones_rolling_average_{ssp}.nc'))
@@ -738,17 +750,22 @@ def classify_average_hlz(rolling_dir: str, holdridge_dat: pd.DataFrame,
                                                 f'biozones_rolling_average_{ssp}.nc'))
     
     biotemp_av = biotemp.mean(dim='ensemble')
-    pet_rat_av = pet_ratio.mean(dim='ensemble')
+    pet_rat_pm_av = pet_ratio_pm.mean(dim='ensemble')
+    pet_rat_hold_av = pet_ratio_hold.mean(dim='ensemble')
     precip_av = precip.mean(dim='ensemble')
+    tempc_av = tempc.mean(dim='ensemble')
     
-    clim_dat = xr.merge([biotemp_av, pet_rat_av, precip_av, frost_free, latzones,
+    clim_dat = xr.merge([biotemp_av, pet_rat_pm_av, pet_rat_hold_av,
+                         precip_av, tempc_av, frost_free, latzones,
                          biozones])
-    hlz_ds = get_hlz_classification(clim_dat, holdridge_dat, holdridge_zones)
+    hlz_ds = get_hlz_classification(clim_dat, holdridge_dat, supertropical_dat,
+                                    holdridge_zones, pet_type=pet_type)
     hlz_ds.to_netcdf(os.path.join(out_dir, f'hlz_average_{ssp}.nc'))
     
 def classify_all_hlz(rolling_dir: str, holdridge_dat: pd.DataFrame,
+                     supertropical_dat: pd.DataFrame,
                      holdridge_zones: list[str], latzone_dir: str, biozone_dir: str,
-                     out_dir: str, ssp: str):
+                     out_dir: str, ssp: str, pet_type='pm'):
     """Classifies Holdridge Life Zones across an entire ensemble dataset
 
     Args:
@@ -762,9 +779,12 @@ def classify_all_hlz(rolling_dir: str, holdridge_dat: pd.DataFrame,
     """
     
     biotemp = xr.open_dataset(os.path.join(rolling_dir, f'biotemperature_rolling_{ssp}.nc'))
-    pet_ratio = xr.open_dataset(os.path.join(rolling_dir, f'pet_ratio_pm_rolling_{ssp}.nc'))
+    pet_ratio_pm = xr.open_dataset(os.path.join(rolling_dir, f'pet_ratio_pm_rolling_{ssp}.nc'))
+    pet_ratio_hold = xr.open_dataset(os.path.join(rolling_dir, f'pet_ratio_hold_rolling_{ssp}.nc'))
     precip = xr.open_dataset(os.path.join(rolling_dir, f'precipitation_rolling_{ssp}.nc'))
+    tempc = xr.open_dataset(os.path.join(rolling_dir, f'tempC_rolling_{ssp}.nc'))
     frost_free = xr.open_dataset(os.path.join(rolling_dir, f'frost_free_rolling_{ssp}.nc'))
+    
     
     ensembles = np.unique(biotemp.ensemble)
     for ens in ensembles:
@@ -773,16 +793,21 @@ def classify_all_hlz(rolling_dir: str, holdridge_dat: pd.DataFrame,
         biozones = xr.open_dataset(os.path.join(biozone_dir,
                                                 f'biozones_rolling_{ens}_{ssp}.nc'))
         clim_dat = xr.merge([biotemp.sel(ensemble=ens),
-                             pet_ratio.sel(ensemble=ens),
+                             pet_ratio_pm.sel(ensemble=ens),
+                             pet_ratio_hold.sel(ensemble=ens),
                              precip.sel(ensemble=ens),
+                             tempc.sel(ensemble=ens),
                              frost_free.sel(ensemble=ens),
                              latzones, biozones])
     
-        hlz_ds = get_hlz_classification(clim_dat, holdridge_dat, holdridge_zones)
+        hlz_ds = get_hlz_classification(clim_dat, holdridge_dat, supertropical_dat, 
+                                        holdridge_zones, pet_type=pet_type)
         hlz_ds.to_netcdf(os.path.join(out_dir, f'hlz_{ens}_{ssp}.nc'))
         
 def get_hlz_classification(clim_dat: xr.Dataset, holdridge_dat: pd.DataFrame,
-                            holdridge_zones: list[str]) -> xr.Dataset:
+                           supertropical_dat: pd.DataFrame,
+                            holdridge_zones: list[str],
+                            pet_type='pm') -> xr.Dataset:
     """Classify gridcells into Holdridge Life Zones for each year in a dataset
 
     Args:
@@ -799,8 +824,9 @@ def get_hlz_classification(clim_dat: xr.Dataset, holdridge_dat: pd.DataFrame,
     hlz_dat = []
     for year in years:
         sub = clim_dat.sel(year=year)
-        hlz_dat.append(classify_holdridge_hexagons(sub, holdridge_dat, holdridge_zones,
-                                                   type='euclid'))
+        hlz_dat.append(classify_holdridge_hexagons(sub, holdridge_dat, supertropical_dat,
+                                                   holdridge_zones, type='euclid',
+                                                   pet_type=pet_type))
     zones = xr.concat(hlz_dat, dim='year')
     zones = zones.assign_coords(variable=("year", years))
     zones = zones.to_dataset(name='holdridge_zone')
@@ -819,7 +845,9 @@ def get_hlz_classification(clim_dat: xr.Dataset, holdridge_dat: pd.DataFrame,
     return hlz_ds
 
 def classify_holdridge_hexagons(dat: xr.Dataset, holdridge_dat: pd.DataFrame,
-                                holdridge_zones, type: str='euclid') -> xr.DataArray:
+                                supertropical_dat: pd.DataFrame,
+                                holdridge_zones, type: str='euclid',
+                                pet_type='pm') -> xr.DataArray:
     """Classify Holdridge Life Zones for a set of gridcells
 
     Args:
@@ -845,11 +873,17 @@ def classify_holdridge_hexagons(dat: xr.Dataset, holdridge_dat: pd.DataFrame,
     
     # flatten grid for vectorized distance computation
     dat_flat = dat.stack(grid=('lat', 'lon'))
-    pet_vals = dat_flat['pet_ratio_pm'].values[:, np.newaxis]
+    if pet_type == 'pm':
+        pet_vals = dat_flat['pet_ratio_pm'].values[:, np.newaxis]
+    else:
+        pet_vals = dat_flat['pet_ratio_hold'].values[:, np.newaxis]
+        
     biotemp_vals = dat_flat['biotemperature'].values[:, np.newaxis]
     precip_vals = dat_flat['precipitation'].values[:, np.newaxis]
+    tempc_arr = dat_flat['tempC'].values[:, np.newaxis]
     
     frost_free = dat_flat['frost_days'].values
+    tempc_vals = dat_flat['tempC'].values
     
     # calculate euclidean distance
     euclid_dist = euclidean_distance(pet_vals, hold_pet, biotemp_vals, hold_temp,
@@ -871,7 +905,12 @@ def classify_holdridge_hexagons(dat: xr.Dataset, holdridge_dat: pd.DataFrame,
                              biome_labels.astype(str))
         
         biotemp_flat = dat_flat['biotemperature'].values
-        pet_flat = dat_flat['pet_ratio_pm'].values 
+        
+        if pet_type == 'pm':
+            pet_flat = dat_flat['pet_ratio_pm'].values
+        else:
+            pet_flat = dat_flat['pet_ratio_hold'].values
+            
         precip_flat = dat_flat['precipitation'].values
         
         full_mask = ~np.isin(hzones, holdridge_zones)
@@ -898,14 +937,30 @@ def classify_holdridge_hexagons(dat: xr.Dataset, holdridge_dat: pd.DataFrame,
             hzones[mask] = region + " " + sub['biome'].values[idx]
             
     else:
-        
-        hzones = region_labels_lat.copy()
-        
         # correct for frost free areas
+        hzones = region_labels_lat.copy()
         is_sub_tropical = (lat_zone == 'warm temperate') & frost_free  
         hzones[is_sub_tropical] = 'subtropical ' + biome_labels[is_sub_tropical]
         
+    # add this for new "no analog" climates
+    is_super_tropical = (tempc_vals >= 30.0)
     
+    if len(is_super_tropical) > 0:
+        hold_super_pet = supertropical_dat['PET_ratio'].values
+        hold_super_temp = supertropical_dat['biotemp'].values
+        hold_super_precip = supertropical_dat['precip'].values
+        
+        euclid_dist_super = euclidean_distance(
+            pet_vals[is_super_tropical],
+            hold_super_pet,
+            tempc_arr[is_super_tropical],
+            hold_super_temp,
+            precip_vals[is_super_tropical],
+            hold_super_precip
+        )
+        best_idx_super = np.argmin(euclid_dist_super, axis=1)
+        region_labels_lat_super = supertropical_dat['latitude_region'].values[best_idx_super]
+        hzones[is_super_tropical] = region_labels_lat_super
         
     holdridge_zone_da = xr.DataArray(
         hzones.reshape(dat['biotemperature'].shape),
@@ -1119,7 +1174,7 @@ def get_average_slopes_pvals(data_dir: str, ssp: str, out_dir: str, tstart: int=
     pval_ds_T.to_netcdf(os.path.join(out_dir, f'lens_pvals_T_average_{ssp}.nc'))
 
 def get_all_slopes_pvals(data_dir: str, ssp: str, out_dir: str, tstart: int=2000,
-                         tend: int=2100):
+                         tend: int=2100, dtype='rolling'):
     """Calculate climate space trends, slopes and p-values for an ensemble
 
     Args:
@@ -1131,7 +1186,13 @@ def get_all_slopes_pvals(data_dir: str, ssp: str, out_dir: str, tstart: int=2000
     """
     
     # climate data
-    ds = xr.open_dataset(os.path.join(data_dir, f'lens_clim_dat_{ssp}.nc'))
+    if dtype == 'rolling':
+        biotemp = xr.open_dataset(os.path.join(data_dir, f'biotemperature_rolling_{ssp}.nc'))
+        precip = xr.open_dataset(os.path.join(data_dir, f'precipitation_rolling_{ssp}.nc'))
+        arid = xr.open_dataset(os.path.join(data_dir, f'pet_ratio_pm_rolling_{ssp}.nc'))
+        ds = xr.merge([biotemp, precip, arid])
+    else:
+        ds = xr.open_dataset(os.path.join(data_dir, f'lens_clim_dat_{ssp}.nc'))
     
     slope_dats = []
     slope_dats_T = []
@@ -1163,12 +1224,12 @@ def get_all_slopes_pvals(data_dir: str, ssp: str, out_dir: str, tstart: int=2000
     pval_dat_T = xr.concat(pval_dats_T, dim='ensemble')
     pval_dat_T = pval_dat_T.assign_coords(ensemble=("ensemble", ensembles))
     
-    slope_dat.to_netcdf(os.path.join(out_dir, f'lens_slope_{ssp}.nc'))
-    pval_dat.to_netcdf(os.path.join(out_dir, f'lens_pvals_{ssp}.nc'))
-    trend_dat.to_netcdf(os.path.join(out_dir, f'lens_trends_{ssp}.nc'))
+    slope_dat.to_netcdf(os.path.join(out_dir, f'lens_slope_{ssp}_{dtype}.nc'))
+    pval_dat.to_netcdf(os.path.join(out_dir, f'lens_pvals_{ssp}_{dtype}.nc'))
+    trend_dat.to_netcdf(os.path.join(out_dir, f'lens_trends_{ssp}_{dtype}.nc'))
 
-    slope_dat_T.to_netcdf(os.path.join(out_dir, f'lens_slope_T_{ssp}.nc'))
-    pval_dat_T.to_netcdf(os.path.join(out_dir, f'lens_pvals_T_{ssp}.nc'))
+    slope_dat_T.to_netcdf(os.path.join(out_dir, f'lens_slope_T_{ssp}_{dtype}.nc'))
+    pval_dat_T.to_netcdf(os.path.join(out_dir, f'lens_pvals_T_{ssp}_{dtype}.nc'))
     
 def get_climate_dir_speed(ens_dat: xr.Dataset) -> tuple[xr.Dataset, xr.Dataset, xr.Dataset, xr.Dataset]:
     """Get climate speed and trends for a single ensemble member
@@ -1293,7 +1354,7 @@ def slope_pval(y, t):
     return slope, pval
 
 def sum_land_area(hlz_dir: str, ssp: str, collapsed: bool, average: bool,
-                  variable: str, holdridge_zones: list[str]) -> xr.Dataset:
+                  variable: str, holdridge_zones: list[str], type='hold') -> xr.Dataset:
     """Sum up total land area per HLZ for an input dataset
 
     Args:
@@ -1311,9 +1372,11 @@ def sum_land_area(hlz_dir: str, ssp: str, collapsed: bool, average: bool,
     file = os.path.join(
         hlz_dir,
         f"hlz_{'average' if average else 'ens'}"
-        f"{'_collapsed' if collapsed else ''}_{ssp}.nc"
+        f"{'_collapsed' if collapsed else ''}_{ssp}"
+        f"{'_hold.nc' if type == 'hold' else '.nc'}"
+        
     )
-    
+
     hlz_ds = xr.open_dataset(file)
     dat = []
     for i, zone in enumerate(holdridge_zones):
@@ -1344,7 +1407,12 @@ def get_land_area_df(ds, ssp, hist_y1: int=1855, hist_y2: int=1900, contemp_y1: 
     land_area_df = pd.concat([land_area_hist_df, land_area_contemp_df, land_area_future_df])
     land_area_df['zone_area_km6'] = land_area_df.zone_area/1E6
     
-    land_area_means = land_area_df.groupby(['zone_name', 'period'])['zone_area_km6'].agg(['mean', 'std']).reset_index()
+    land_area_means = land_area_df.groupby(['zone_name', 'period'])['zone_area_km6'].agg(
+        mean='mean',
+        std='std',
+        p05=lambda x: x.quantile(0.05),
+        p95=lambda x: x.quantile(0.95),
+    ).reset_index()
     
     return land_area_df, land_area_means
     
@@ -1376,7 +1444,8 @@ def get_land_change_df(slope_ds, num_years):
                        'emergence_yr': emergence_yr})
 
     return da
-     
+
+
 def mode_and_confidence(values):
     """Return the mode and its confidence (fraction of total)."""
     values = values[~np.isnan(values)].astype(int)
@@ -1386,11 +1455,29 @@ def mode_and_confidence(values):
     confidence = count / len(values)
     return mode_val, confidence
 
+def get_yearly_mode_and_confidence(da):
+    mode_int, confidence = xr.apply_ufunc(
+        mode_and_confidence,
+        da.chunk(dict(year=-1)),
+        input_core_dims=[["year"]],
+        output_core_dims=[[], []],
+        vectorize=True,
+        dask="parallelized",
+        output_dtypes=[float, float]
+    )
+    
+    ensemble_summary = xr.Dataset({
+        "mode_zone": mode_int,
+        "confidence": confidence
+    })
+    
+    return ensemble_summary
+
 def get_mode_and_confidence(da):
     mode_int, confidence = xr.apply_ufunc(
         mode_and_confidence,
-        da.chunk(dict(ens=-1)),
-        input_core_dims=[["ens"]],
+        da.chunk(dict(ensemble=-1)),
+        input_core_dims=[["ensemble"]],
         output_core_dims=[[], []],
         vectorize=True,
         dask="parallelized",
