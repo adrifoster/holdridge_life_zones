@@ -249,6 +249,7 @@ def get_lens2_data(ensembles: list[str], fields: list[str],
     
     # process each field independently
     for field in fields:
+        print(field)
         field_files = collect_field_files(
             ensembles=ensembles,
             field=field,
@@ -258,22 +259,23 @@ def get_lens2_data(ensembles: list[str], fields: list[str],
             frequency=frequency,
             component=component,
         )
-        ensemble_da = xr.DataArray(valid_ensembles, dims='ensemble', name='ensemble')
+        
+        ensemble_da = xr.DataArray(field_files.valid_ensembles, dims='ensemble', name='ensemble')
         dims = [ensemble_da, 'time']
 
-        if all_equal_files(files): 
+        if all_equal_files(field_files.files): 
             # read all data in one go
             if preprocess_latitudes:
-                ds_field = xr.open_mfdataset(files, combine='nested', 
+                ds_field = xr.open_mfdataset(field_files.files, combine='nested', 
                                     parallel=True, concat_dim=dims, chunks=chunks,
                                     preprocess=preprocess_lats, coords='minimal')
             else:
-                ds_field = xr.open_mfdataset(files, combine='nested', 
+                ds_field = xr.open_mfdataset(field_files.files, combine='nested', 
                         parallel=True, concat_dim=dims, chunks=chunks)
         else:      
             # read data one member at a time and then concat
             data_sets = []
-            for file_list in files:
+            for file_list in field_files.files:
                 if preprocess_latitudes:
                     data_sets.append(xr.open_mfdataset(file_list, combine='nested', 
                                                     parallel=True, concat_dim=['time'], 
@@ -286,9 +288,9 @@ def get_lens2_data(ensembles: list[str], fields: list[str],
                                 chunks=chunks))
             ds_field = xr.concat(data_sets, dim=ensemble_da)
         ds[field] = ds_field[field]
-
     # grab one copy of the various extra variables, e.g. landfrac, area
-    tmp_raw = xr.open_dataset(files[0][0])
+    tmp_raw = xr.open_dataset(field_files.files[0][0])
+
     if preprocess_latitudes:
         tmp = preprocess_lats(tmp_raw)
     else:

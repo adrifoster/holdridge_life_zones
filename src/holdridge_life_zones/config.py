@@ -1,7 +1,7 @@
 import yaml
 from pathlib import Path
 
-_ASSETS = Path(__file__).parents[1] / "assets"
+_ASSETS = Path(__file__).parents[2] / "assets"
 
 def load_asset_yaml(name: str) -> dict:
     with open(_ASSETS / name, "r") as f:
