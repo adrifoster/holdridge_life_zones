@@ -249,7 +249,6 @@ def get_lens2_data(ensembles: list[str], fields: list[str],
     
     # process each field independently
     for field in fields:
-        print(field)
         field_files = collect_field_files(
             ensembles=ensembles,
             field=field,

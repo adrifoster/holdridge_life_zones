@@ -42,7 +42,7 @@ def get_holdridge_climate(ds: xr.Dataset, ds_frost: xr.Dataset, elevation: xr.Da
 
     Args:
         ds (xr.Dataset): LENS dataset, including variables TSA, RAIN, SNOW, U10, RH, 
-            FLDS, FIRE, FSDS and FSR 
+            FLDS, FIRE, FSDS, FSR, PBOT, and PCO2 
         ds_frost (xr.Dataset): dataset with variable to calculate frost days
         elevation (xr.DataArray): elevation dataset [m]
         frost_temp_var (str, optional): variable used to calculate frost days on ds_frost 
@@ -69,24 +69,31 @@ def get_holdridge_climate(ds: xr.Dataset, ds_frost: xr.Dataset, elevation: xr.Da
     precipitation = calculate_annual_precip(ds.RAIN, ds.SNOW)
     
     # PET
-    pet_pm = calculate_penman_monteith_pet(ds.U10, tempC, ds.RH2M, ds.FLDS, ds.FIRE,
-                                           ds.FSDS, ds.FSR)
-    pet_annual = calculate_annual_sum(pet_pm)
-    pet_annual.name = 'PET_pm'    
+    pet_pm_hist = calculate_penman_monteith_pet(ds.U10, tempC, ds.RH2M, ds.FLDS, ds.FIRE,
+                                           ds.FSDS, ds.FSR, ds.PBOT, ds.PCO2)
+    pet_annual_hist = calculate_annual_sum(pet_pm_hist)
+    pet_annual_hist.name = 'PET_pm_hist'
     
-    # Aridity index - two methods
-    pet_ratio_pm = pet_annual/precipitation
-    pet_ratio_pm.name = 'pet_ratio_pm'
+    pet_pm_co2 = calculate_penman_monteith_pet(ds.U10, tempC, ds.RH2M, ds.FLDS, ds.FIRE,
+                                           ds.FSDS, ds.FSR, ds.PBOT, ds.PCO2, co2_fert=True)
+    pet_annual_co2 = calculate_annual_sum(pet_pm_co2)
+    pet_annual_co2.name = 'PET_pm_co2'   
+    
+    # Aridity index - three methods
+    pet_ratio_pm_hist = pet_annual_hist/precipitation
+    pet_ratio_pm_hist.name = 'pet_ratio_pm_hist'
+    
+    pet_ratio_pm_co2 = pet_annual_co2/precipitation
+    pet_ratio_pm_co2.name = 'pet_ratio_pm_co2'
     
     pet_ratio_hold = (biotemperature*58.93)/precipitation
     pet_ratio_hold.name = 'pet_ratio_hold'
     
     elevation.name = 'elevation'
     
-    return xr.merge([biotemperature, sealevel_temp, pet_ratio_pm,
-                     pet_annual, pet_ratio_hold, precipitation, 
-                     mean_annual_temp,
-                     frost_days, elevation])
+    return xr.merge([biotemperature, sealevel_temp, pet_ratio_pm_hist, pet_ratio_pm_co2,
+                     pet_annual_hist, pet_annual_co2, pet_ratio_hold, precipitation, 
+                     mean_annual_temp, frost_days, elevation])
 
 def get_frost_days(tempC: xr.DataArray, frequency: str='hourly') -> xr.DataArray:
     """Calculates annual frost days
@@ -174,8 +181,9 @@ def calculate_annual_precip(rain_kg_m2_s: xr.DataArray, snow_kg_m2_s: xr.DataArr
 def calculate_penman_monteith_pet(wind_10m: xr.DataArray, tempC: xr.DataArray,
                                   rh: xr.DataArray, flds: xr.DataArray, 
                                   fire: xr.DataArray, fsds: xr.DataArray,
-                                  fsr: xr.DataArray) -> xr.DataArray:
-    """Calculates PET based on the Penman-Monteith method
+                                  fsr: xr.DataArray, pbot: xr.DataArray,
+                                  pco2: xr.DataArray, co2_fert=False) -> xr.DataArray:
+    """Calculates PET based on the FAO Penman-Monteith method
 
     Args:
         wind_10m (xr.DataArray): 10-m wind speed [m/s]
@@ -214,7 +222,11 @@ def calculate_penman_monteith_pet(wind_10m: xr.DataArray, tempC: xr.DataArray,
     delta = (4098 * (esat_kpa)) / ((tempC + 237.3)**2)
     
     numerator = (0.408 * delta * (rn - 0.0)) + (GAMMA * (900 / (tempC + 273.15)) * u2 * vpd)
-    denominator = delta + GAMMA * (1 + 0.34 * u2)
+    if co2_fert:
+        co2 = (pco2/pbot)*1E6
+        denominator = delta + GAMMA * (1 + u2*(0.34 + 2.4E-4*(co2 - 300)))
+    else:
+        denominator = delta + GAMMA * (1 + 0.34 * u2)
     
     return numerator / denominator
 
