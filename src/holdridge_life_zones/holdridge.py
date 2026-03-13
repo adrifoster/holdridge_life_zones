@@ -765,7 +765,7 @@ def classify_average_hlz(rolling_dir: str, holdridge_dat: pd.DataFrame,
 def classify_all_hlz(rolling_dir: str, holdridge_dat: pd.DataFrame,
                      supertropical_dat: pd.DataFrame,
                      holdridge_zones: list[str], latzone_dir: str, biozone_dir: str,
-                     out_dir: str, ssp: str, pet_type='pm'):
+                     out_dir: str, ssp: str, pet_type='pm', average_precip=False):
     """Classifies Holdridge Life Zones across an entire ensemble dataset
 
     Args:
@@ -785,6 +785,11 @@ def classify_all_hlz(rolling_dir: str, holdridge_dat: pd.DataFrame,
     tempc = xr.open_dataset(os.path.join(rolling_dir, f'tempC_rolling_{ssp}.nc'))
     frost_free = xr.open_dataset(os.path.join(rolling_dir, f'frost_free_rolling_{ssp}.nc'))
     
+    if average_precip:
+        pet_ratio_pm_av = pet_ratio_pm.mean(dim='ensemble')
+        pet_rat_hold_av = pet_ratio_hold.mean(dim='ensemble')
+        precip_av = precip.mean(dim='ensemble')
+    
     
     ensembles = np.unique(biotemp.ensemble)
     for ens in ensembles:
@@ -792,13 +797,23 @@ def classify_all_hlz(rolling_dir: str, holdridge_dat: pd.DataFrame,
                                                 f'latzones_rolling_{ens}_{ssp}.nc'))
         biozones = xr.open_dataset(os.path.join(biozone_dir,
                                                 f'biozones_rolling_{ens}_{ssp}.nc'))
-        clim_dat = xr.merge([biotemp.sel(ensemble=ens),
-                             pet_ratio_pm.sel(ensemble=ens),
-                             pet_ratio_hold.sel(ensemble=ens),
-                             precip.sel(ensemble=ens),
-                             tempc.sel(ensemble=ens),
-                             frost_free.sel(ensemble=ens),
-                             latzones, biozones])
+        
+        if average_precip:
+            clim_dat = xr.merge([biotemp.sel(ensemble=ens),
+                                pet_ratio_pm_av,
+                                pet_rat_hold_av,
+                                precip_av,
+                                tempc.sel(ensemble=ens),
+                                frost_free.sel(ensemble=ens),
+                                latzones, biozones])
+        else:
+            clim_dat = xr.merge([biotemp.sel(ensemble=ens),
+                    pet_ratio_pm.sel(ensemble=ens),
+                    pet_ratio_hold.sel(ensemble=ens),
+                    precip.sel(ensemble=ens),
+                    tempc.sel(ensemble=ens),
+                    frost_free.sel(ensemble=ens),
+                    latzones, biozones])
     
         hlz_ds = get_hlz_classification(clim_dat, holdridge_dat, supertropical_dat, 
                                         holdridge_zones, pet_type=pet_type)
@@ -943,7 +958,7 @@ def classify_holdridge_hexagons(dat: xr.Dataset, holdridge_dat: pd.DataFrame,
         hzones[is_sub_tropical] = 'subtropical ' + biome_labels[is_sub_tropical]
         
     # add this for new "no analog" climates
-    is_super_tropical = (tempc_vals >= 30.0)
+    is_super_tropical = (tempc_vals > 30.0)
     
     if len(is_super_tropical) > 0:
         hold_super_pet = supertropical_dat['PET_ratio'].values
@@ -1224,12 +1239,12 @@ def get_all_slopes_pvals(data_dir: str, ssp: str, out_dir: str, tstart: int=2000
     pval_dat_T = xr.concat(pval_dats_T, dim='ensemble')
     pval_dat_T = pval_dat_T.assign_coords(ensemble=("ensemble", ensembles))
     
-    slope_dat.to_netcdf(os.path.join(out_dir, f'lens_slope_{ssp}_{dtype}.nc'))
-    pval_dat.to_netcdf(os.path.join(out_dir, f'lens_pvals_{ssp}_{dtype}.nc'))
-    trend_dat.to_netcdf(os.path.join(out_dir, f'lens_trends_{ssp}_{dtype}.nc'))
+    slope_dat.to_netcdf(os.path.join(out_dir, f'lens_slope_{ssp}_{dtype}_{tstart}_{tend}.nc'))
+    pval_dat.to_netcdf(os.path.join(out_dir, f'lens_pvals_{ssp}_{dtype}_{tstart}_{tend}.nc'))
+    trend_dat.to_netcdf(os.path.join(out_dir, f'lens_trends_{ssp}_{dtype}_{tstart}_{tend}.nc'))
 
-    slope_dat_T.to_netcdf(os.path.join(out_dir, f'lens_slope_T_{ssp}_{dtype}.nc'))
-    pval_dat_T.to_netcdf(os.path.join(out_dir, f'lens_pvals_T_{ssp}_{dtype}.nc'))
+    slope_dat_T.to_netcdf(os.path.join(out_dir, f'lens_slope_T_{ssp}_{dtype}_{tstart}_{tend}.nc'))
+    pval_dat_T.to_netcdf(os.path.join(out_dir, f'lens_pvals_T_{ssp}_{dtype}_{tstart}_{tend}.nc'))
     
 def get_climate_dir_speed(ens_dat: xr.Dataset) -> tuple[xr.Dataset, xr.Dataset, xr.Dataset, xr.Dataset]:
     """Get climate speed and trends for a single ensemble member
@@ -1389,22 +1404,27 @@ def sum_land_area(hlz_dir: str, ssp: str, collapsed: bool, average: bool,
 
     return land_zones
 
-def get_land_area_df(ds, ssp, hist_y1: int=1855, hist_y2: int=1900, contemp_y1: int=1995,
-                     contemp_y2: int=2000, future_y1: int=2090, future_y2: int=2095):
+def get_land_area_df(ds, ssp, hist_y=1855, contemp_y: int=2000,
+                     midcent_y=2050, future_y: int=2095):
     
-    land_area_hist = ds.sel(year=slice(hist_y1, hist_y2)).mean(dim='year')
+    land_area_hist = ds.sel(year=hist_y)
     land_area_hist_df = land_area_hist['zone_area'].to_dataframe().reset_index()
     land_area_hist_df['period'] = 'historical'
     
-    land_area_contemp = ds.sel(year=slice(contemp_y1, contemp_y2)).mean(dim='year')
+    land_area_contemp = ds.sel(year=contemp_y)
     land_area_contemp_df = land_area_contemp['zone_area'].to_dataframe().reset_index()
     land_area_contemp_df['period'] = 'contemporary'
+    
+    land_area_midcent = ds.sel(year=midcent_y)
+    land_area_midcent_df = land_area_midcent['zone_area'].to_dataframe().reset_index()
+    land_area_midcent_df['period'] = f'midcentury-{ssp}'
 
-    land_area_future = ds.sel(year=slice(future_y1, future_y2)).mean(dim='year')
+    land_area_future = ds.sel(year=future_y)
     land_area_future_df = land_area_future['zone_area'].to_dataframe().reset_index()
     land_area_future_df['period'] = ssp
 
-    land_area_df = pd.concat([land_area_hist_df, land_area_contemp_df, land_area_future_df])
+    land_area_df = pd.concat([land_area_hist_df, land_area_contemp_df, land_area_midcent_df,
+                              land_area_future_df])
     land_area_df['zone_area_km6'] = land_area_df.zone_area/1E6
     
     land_area_means = land_area_df.groupby(['zone_name', 'period'])['zone_area_km6'].agg(
@@ -1986,3 +2006,256 @@ def get_prob_exceedance_area(lens_clim, exceed_dat):
     df['year'] = dsum_prop.year.values
 
     return df
+
+def rle_int(arr):
+    """Run length encode a 1D integer array with NaNs allowed."""
+    isnan = np.isnan(arr)
+    safe = np.where(isnan, -999999999, arr)
+
+    change = np.concatenate([[True], safe[1:] != safe[:-1]])
+    starts = np.where(change)[0]
+    ends   = np.append(starts[1:], arr.size)
+    lengths = ends - starts
+
+    values = safe[starts]
+    values = np.where(values == -999999999, np.nan, values)
+
+    return values, lengths, starts
+
+def last_persistent_zone_metrics(da, min_years=10):
+    """
+    da dims: ('year','lat','lon')
+    integer zone IDs (or NaNs)
+    
+    Returns:
+      zone_final(lat,lon)     -> final persistent zone ID
+      year_persist(lat,lon)   -> first year of final persistent run
+      n_changes(lat,lon)      -> number of transitions before that run
+    """
+
+    years = da['year'].values
+    lat = da['lat']
+    lon = da['lon']
+
+    final_zone  = np.full((len(lat), len(lon)), np.nan)
+    first_year  = np.full((len(lat), len(lon)), np.nan)
+    n_changes   = np.full((len(lat), len(lon)), np.nan)
+
+    arr = da.values  # (year, lat, lon)
+
+    for i in range(len(lat)):
+        for j in range(len(lon)):
+            series = arr[:, i, j]
+
+            if np.all(np.isnan(series)):
+                continue
+
+            vals, lens, starts = rle_int(series)
+
+            # indices of runs that meet persistence requirement
+            persistence_mask = lens > min_years
+            idxs = np.where(persistence_mask)[0]
+
+            if idxs.size == 0:
+                continue
+                # never stabilizes
+            
+            # final persistence
+            final_idx = idxs[-1]
+
+            # metrics
+            final_zone[i, j] = vals[final_idx]
+            first_year[i, j] = years[ starts[final_idx] ]
+            n_changes[i, j]  = np.sum(idxs < final_idx)  # number of zone shifts before final run
+
+    return (
+        xr.DataArray(final_zone, coords={'lat': lat, 'lon': lon}, dims=('lat','lon')),
+        xr.DataArray(first_year, coords={'lat': lat, 'lon': lon}, dims=('lat','lon')),
+        xr.DataArray(n_changes, coords={'lat': lat, 'lon': lon}, dims=('lat','lon')),
+    )
+
+def last_persistent_metrics_ens(da, min_years=10):
+    """
+    da dims: ('ensemble','year','lat','lon')
+    returns: ('ensemble','lat','lon')
+    """
+    ens = da.sizes['ensemble']
+    lat = da.sizes['lat']
+    lon = da.sizes['lon']
+
+    final_zone = np.full((ens, lat, lon), np.nan)
+    first_year = np.full((ens, lat, lon), np.nan)
+    n_changes = np.full((ens, lat, lon), np.nan)
+    for e in range(ens):
+        final_zone[e], first_year[e], n_changes[e] = last_persistent_zone_metrics(da.isel(ensemble=e), min_years=min_years)
+
+
+    final_zone_da =  xr.DataArray(final_zone,
+                                  coords={'ensemble': da.coords['ensemble'],
+                                          'lat': da.coords['lat'],
+                                          'lon': da.coords['lon']},
+                                  dims=('ensemble','lat','lon')
+                                 )
+    first_year_da =  xr.DataArray(first_year,
+                              coords={'ensemble': da.coords['ensemble'],
+                                      'lat': da.coords['lat'],
+                                      'lon': da.coords['lon']},
+                              dims=('ensemble','lat','lon')
+                             )
+    n_changes_da =  xr.DataArray(n_changes,
+                                  coords={'ensemble': da.coords['ensemble'],
+                                          'lat': da.coords['lat'],
+                                          'lon': da.coords['lon']},
+                                  dims=('ensemble','lat','lon')
+                                 )
+    return final_zone_da, first_year_da, n_changes_da
+
+def get_number_of_persistent_changes(ds, var, start_year, min_years, years):
+    n_changes_list = []
+    for year in years:
+        transient_da = ds[var].sel(year=slice(start_year, year))
+        _, _, n_changes = last_persistent_metrics_ens(transient_da, min_years=min_years)
+        n_changes['year'] = year
+        n_changes_list.append(n_changes)
+    nchange = xr.concat(n_changes_list, dim='year')
+    
+    return nchange.to_dataset(name='num_changes')
+
+def get_baseline_changes(ds, var, start_year, end_year, min_years):
+    baseline_da = ds[var].sel(year=slice(start_year, end_year))
+    _, _, n_changes = last_persistent_metrics_ens(baseline_da, min_years=min_years)
+    return n_changes.to_dataset(name='num_changes')
+
+def get_unique_biome_counts(da, landfrac):
+    """
+    Calculates the number of unique biome IDs across the 'ensemble' dimension.
+    Works for (year, ensemble, lat, lon).
+    """
+    def _n_unique(arr):
+        return np.array([len(np.unique(arr[:, i])) for i in range(arr.shape[1])])
+
+    stacked = da.stack(pixel=('year', 'lat', 'lon'))
+    
+    unique_counts = xr.apply_ufunc(
+        _n_unique,
+        stacked,
+        input_core_dims=[['ensemble', 'pixel']],
+        output_core_dims=[['pixel']],
+        vectorize=False, 
+        dask="parallelized",
+        output_dtypes=[int]
+    )
+    da = unique_counts.unstack('pixel')
+    return da.where(landfrac > 0).where(da.lat > -60)
+
+def calculate_ensemble_entropy(da, landfrac):
+    """
+    Calculates Shannon Entropy across the 'ensemble' dimension.
+    da: DataArray with dims (year, ensemble, lat, lon)
+    """
+    unique_biomes = np.unique(da.values)
+    unique_biomes = unique_biomes[~np.isnan(unique_biomes)]
+
+    entropy = xr.zeros_like(da.isel(ensemble=0), dtype=float).drop_vars('ensemble')
+    total_members = float(da.sizes['ensemble'])
+
+    for biome_id in unique_biomes:
+        p = (da == biome_id).sum(dim='ensemble') / total_members
+        term = -p * np.log(p.where(p > 0))
+        entropy += term.fillna(0)
+    entropy = entropy.where(landfrac > 0).where(entropy.lat > -60)
+    return entropy
+
+def get_regional_avg(da, land_area, regions, exclude_list=['WAN', 'EAN']):
+    
+    mask = regions.mask(da.lon, da.lat)
+    
+    regional_list = []
+    for i in regions.numbers:
+        abbrev = regions.abbrevs[i]
+        if abbrev in exclude_list: 
+            continue
+        region_mask = (mask == i)
+        
+        # subset land_area and da
+        reg_land = land_area.where(region_mask)
+        reg_var = da.where(region_mask)
+        
+        if reg_land.sum() > 0.0:
+            
+            # weighted mean over
+            avg = (reg_var * reg_land).sum(dim=['lat', 'lon']) / reg_land.sum()
+            regional_list.append(avg.assign_coords(region=abbrev))
+        
+    return xr.concat(regional_list, dim='region')
+
+def get_regional_stability(ds, land_area, regions):
+
+    mask = regions.mask(ds.lon, ds.lat)
+    is_stable = ds.num_changes == 0
+    regional_data = []
+    exclude_list = ['WAN', 'EAN', 'ANT']
+    
+    for i in regions.numbers:
+        abbrev = regions.abbrevs[i]
+        if abbrev in exclude_list:
+            continue
+        
+        region_mask = (mask == i)
+        reg_land = land_area.where(region_mask)
+        reg_stable = is_stable.where(region_mask)
+        
+        if reg_land.sum() > 0:
+            reg_percent = (reg_stable * reg_land).sum(dim=['lat', 'lon']) / reg_land.sum() * 100
+            reg_percent = reg_percent.assign_coords(region=abbrev)
+            regional_data.append(reg_percent)
+    
+    return xr.concat(regional_data, dim='region')
+    
+def subset_data(hlz_ds, plat, plon, site, SSP):
+    sub_ds = hlz_ds.sel(lat=plat, method='nearest').sel(lon=plon, method='nearest')
+    df = sub_ds.holdridge_int.drop_vars(['area', 'landfrac', 'land_area', 'time', 'landmask',
+                                         'variable']).to_dataframe().reset_index()
+    df['site'] = site
+    df['SSP'] = SSP
+    return df
+
+
+def get_prob_life_change(ds, regions, land_area, baseline):
+
+    mask = regions.mask(ds.lon, ds.lat)
+    greater_than_base = ds.num_changes > baseline.num_changes
+    regional_data = []
+    exclude_list = ['WAN', 'EAN', 'ANT']
+
+    for i in regions.numbers:
+        abbrev = regions.abbrevs[i]
+        if abbrev in exclude_list:
+            continue
+
+        region_mask = (mask == i)
+        reg_land = land_area.where(region_mask)
+        reg_prob = greater_than_base.where(region_mask)
+
+        if reg_land.sum() > 0:
+            reg_percent = (reg_prob * reg_land).sum(dim=['lat', 'lon']) / reg_land.sum()
+            reg_percent = reg_percent.assign_coords(region=abbrev)
+            regional_data.append(reg_percent)
+
+    return xr.concat(regional_data, dim='region')
+    
+def get_perc_land_change(da, land_area, landfrac, y1, y2):
+
+    da1 = da.sel(year=y1)
+    da2 = da.sel(year=y2)
+
+    land_weight = land_area.where(landfrac > 0)
+    land_weight = land_weight.where(land_weight.lat > -60.0)
+    total_area = land_weight.sum()
+
+    changed = da1 != da2
+    dat = changed*land_weight
+    prop_dat = dat.sum(dim=['lat', 'lon'])/total_area
+
+    return prop_dat
+

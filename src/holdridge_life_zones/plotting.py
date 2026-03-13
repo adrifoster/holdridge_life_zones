@@ -11,6 +11,11 @@ import matplotlib.patches as mpatches
 import matplotlib.colors as mcolors
 from matplotlib.colors import BoundaryNorm
 from matplotlib.patches import Patch
+from matplotlib.colors import LinearSegmentedColormap
+import cartopy.crs as ccrs
+import matplotlib.colors as mcolors
+import cartopy.feature as cfeature
+import matplotlib
 
 _TEMP_COLS =  ['#1C3899', '#356CB2', '#50ACCC', '#A2E5D7', '#E5EAA8', 
                '#CBB94A', '#A66B20', '#7E1902', '#410000']
@@ -126,7 +131,7 @@ def plot_change_probs(das, names):
     cbar = figure.colorbar(pcm, ax=ax, shrink=0.5, orientation="vertical")
     cbar.set_label("Life Zone Shift Probability", size=12, fontweight="bold")
 
-def plot_multi_holdridge(das, titles, cols):
+def plot_multi_holdridge(das, titles, cols, highlight_no_analog=False):
     
     _, axes = plt.subplots(len(das), 1, figsize=(10, 20),
                                 subplot_kw=dict(projection=ccrs.Robinson()),
@@ -152,6 +157,19 @@ def plot_multi_holdridge(das, titles, cols):
         axes[i].gridlines(draw_labels=True, dms=True, x_inline=False, y_inline=False)
         axes[i].set_extent([-180, 180, -60, 90], crs=ccrs.PlateCarree())
         axes[i].set_title(titles[i])
+    
+        if highlight_no_analog:
+            mask = da.where(da >= 13)
+            hatch_layer = axes[i].contourf(
+                da.lon, da.lat, mask,
+                1,
+                hatches=['...'], 
+                colors='none',
+                alpha=0,
+                transform=ccrs.PlateCarree()
+            )
+            #hatch_layer.set_edgecolor('darkgray')
+            #hatch_layer.set_linewidth(0.25)
     
 
 def plot_holdridge(da, cols, labels, year, show_legend=False):
@@ -449,7 +467,7 @@ def plot_aridity(dat):
     ax.gridlines(draw_labels=True, dms=True, x_inline=False, y_inline=False)
     ax.set_extent([-180, 180, -60, 90], crs=ccrs.PlateCarree())
     
-def plot_temp_zones(dat, frost_free):
+def plot_temp_zones(dat, frost_free=None):
     
     cmap = matplotlib.colors.ListedColormap(_TEMP_ZONE_COLS)
     figure, ax = plt.subplots(1, 1, figsize=(13, 6),
@@ -463,10 +481,11 @@ def plot_temp_zones(dat, frost_free):
     ax.gridlines(draw_labels=True, dms=True, x_inline=False, y_inline=False)
     ax.set_extent([-180, 180, -60, 90], crs=ccrs.PlateCarree())
     
-    cs = ax.contour(frost_free.lon, frost_free.lat, 
-                    frost_free,
-                    levels=[0.5], colors='black', linewidths=1.5,
-                    transform=ccrs.PlateCarree())
+    if frost_free:
+        cs = ax.contour(frost_free.lon, frost_free.lat, 
+                        frost_free,
+                        levels=[0.5], colors='black', linewidths=1.5,
+                        transform=ccrs.PlateCarree())
     
 def plot_altitude_zones(dat, frost_free):
     cmap = matplotlib.colors.ListedColormap(_ALT_ZONE_COLS)
@@ -500,6 +519,61 @@ def plot_elevation(data):
     cbar.set_label("Elevation (m)", size=12, fontweight="bold")
     ax.gridlines(draw_labels=True, dms=True, x_inline=False, y_inline=False)
     ax.set_extent([-180, 180, -60, 90], crs=ccrs.PlateCarree())
+    
+def plot_ssp3_land_area_change(df, zones, include_polar=True):
+    
+    replace_dict = {'historical': '1900',
+                    'contemporary': '2000',
+                    'midcentury-SSP-370': '2050',
+                    'SSP-370': '2100'}
+    
+    zone_dict = {'supertropical desert': 'hypertropical desert',
+                 'supertropical dry forest': 'hypertropical dry forest',
+                 'supertropical forest': 'hypertropical forest'}
+    
+    df['zone_name'] = df['zone_name'].replace(zone_dict)
+    
+    df['year'] = df['period'].replace(replace_dict)
+    df = df[df['year'] != '1900']
+    
+    if not include_polar:
+        df = df[df.zone_name != 'polar desert']
+
+    period_palette = {
+        "2000": "#E0901F",
+        "2050": "#C7141A",
+        "2100": "#78286B"
+    }
+    plt.figure(figsize=(10, 5))
+    ax = sns.barplot(
+        data=df,
+        y='mean',
+        x='zone_name',
+        order=[zone for zone in zones if zone in df['zone_name'].values],
+        hue_order=['2000', '2050', '2100'],
+        palette=period_palette,
+        hue='year',
+    )
+    for bar, (_, row) in zip(ax.patches, df.iterrows()):
+        x = bar.get_x() + bar.get_width()/2
+        y = bar.get_height()
+        ym = row['mean']
+        lower = np.maximum(0, ym - row['p05'])
+        upper = np.maximum(0, row['p95'] - ym)
+        
+        plt.errorbar(
+            x=x, y=y, yerr=np.array([[lower], [upper]]),
+            fmt='none', ecolor='k', elinewidth=1.5, capsize=2
+        )
+    plt.ylabel("Total Land Area (km$^2$ x10$^6$)")
+    plt.xlabel('')
+    plt.xticks(rotation=45, ha="right")
+    handles, labels = ax.get_legend_handles_labels()
+    new_labels = ["2000", "2050", "2100"] 
+    ax.legend(handles, new_labels,
+              loc="lower center",
+              bbox_to_anchor=(1.1, 0.4),
+              title="Time Period", title_fontsize=12, fontsize=10)
 
 def plot_land_area_change(df, zones):
 
@@ -651,7 +725,7 @@ def plot_s2ns(das, titles, cmap, label, vmin=0, vmax=5):
     cbar = figure.colorbar(pcm, ax=ax, shrink=0.5, orientation="horizontal")
     cbar.set_label(label, size=12, fontweight="bold")
     
-def plot_it(da, vmin=None, vmax=None, cmap='viridis', sites=None):
+def plot_it(da, vmin=None, vmax=None, cmap='viridis', sites=None, cbar_label=None):
         
     figure, ax = plt.subplots(1, 1, figsize=(13, 6),
                         subplot_kw=dict(projection=ccrs.Robinson()),
@@ -671,6 +745,7 @@ def plot_it(da, vmin=None, vmax=None, cmap='viridis', sites=None):
         )
 
     cbar = figure.colorbar(pcm, ax=ax, shrink=0.5, orientation="horizontal")
+    cbar.set_label(cbar_label, size=12, fontweight="bold")
     
 def plot_migration_speed(disp_speed):
     
@@ -739,3 +814,169 @@ def plot_temp_exceedance(das, titles, label, vmin=0, vmax=1):
         ax.set_title(titles[i])
     cbar = figure.colorbar(pcm, ax=ax, shrink=0.5, orientation="horizontal")
     cbar.set_label(label, size=12, fontweight="bold")
+    
+def make_gray_viridis(thresh=0.05, gray=0.6):
+    vir = plt.cm.viridis(np.linspace(0, 1, 256))
+
+    # Build segment table
+    cdict = {
+        "red":   [(0, gray, gray), (thresh, gray, gray)],
+        "green": [(0, gray, gray), (thresh, gray, gray)],
+        "blue":  [(0, gray, gray), (thresh, gray, gray)],
+    }
+
+    # Add viridis from thresh → 1
+    x = np.linspace(thresh, 1, vir.shape[0])
+    for ch, idx in zip(["red","green","blue"], range(3)):
+        cdict[ch] += [(x[i], vir[i, idx], vir[i, idx]) for i in range(len(x))]
+
+    return LinearSegmentedColormap("gray_viridis", cdict)
+
+def plot_persistent_zone_changes(nchanges, baseline_changes, decades, nrow=2, ncol=3):
+
+    # color bar
+    bounds = [0, 0.1, 0.2, 0.4, 0.6, 0.8, 1.0]
+    colors = ['#BDBEC0', "#415FC5", "#94CEE5", "#FEFFFF", "#F1AA3C", "#E33222"]
+    custom_cmap = mcolors.ListedColormap(colors)
+    norm = mcolors.BoundaryNorm(bounds, custom_cmap.N)
+    
+    fig, axes = plt.subplots(nrow, ncol, figsize=(13, 13),
+                         subplot_kw=dict(projection=ccrs.Robinson()),
+                         layout="compressed")
+    axes = axes.flatten()
+
+    for i, decade in enumerate(decades):
+        da = nchanges.sel(year=decade)
+        greater_than_base = da > baseline_changes
+        
+        pcm = map_function(axes[i], greater_than_base.mean(dim='ensemble'),
+                                     None, cmap=custom_cmap, norm=norm)
+        
+        gls = axes[i].gridlines(draw_labels=True, dms=True, x_inline=False,
+                          y_inline=False)
+        gls.top_labels = False
+        gls.right_labels = False
+        
+        if i%ncol > 0:
+            gls.left_labels = False
+        if i < (len(axes) - ncol):
+            gls.bottom_labels = False
+    
+        gls.ylocator = matplotlib.ticker.FixedLocator([-60, -30, 0, 30, 60])
+        gls.xlabel_style = {'size': 10}
+        gls.ylabel_style = {'size': 10}
+        axes[i].set_extent([-180, 180, -60, 90], crs=ccrs.PlateCarree())
+        axes[i].set_title(f"By {decade}")
+
+    cbar = fig.colorbar(
+        pcm, ax=axes.ravel().tolist(), shrink=0.6, fraction=0.07,
+        pad=0.01, 
+        orientation="horizontal",
+        spacing='proportional', ticks=bounds
+    )
+    cbar.set_label("Probability of Experiencing Persistent Zone Shift", size=12,
+                   fontweight="bold")
+    
+def plot_ssp3_land_area_change_with_diff(df_summary, df_diff, zones, exclude_zones,
+                               include_polar=True):
+    
+    replace_dict = {'historical': '1900',
+                    'contemporary': '2000',
+                    'midcentury-SSP-370': '2050',
+                    'SSP-370': '2100'}
+    
+    zone_dict = {'supertropical desert': 'hypertropical desert',
+                 'supertropical dry forest': 'hypertropical dry forest',
+                 'supertropical forest': 'hypertropical forest'}
+    
+    df_summary['zone_name'] = df_summary['zone_name'].replace(zone_dict)
+    df_diff['zone_name'] = df_diff['zone_name'].replace(zone_dict)
+    
+    df_summary['year'] = df_summary['period'].replace(replace_dict)
+    
+    df_summary = df_summary[df_summary['year'] != '1900']
+    
+    df_prop = df_diff.melt(id_vars=['zone_name'], value_vars=['prop_2050', 'prop_2100'], 
+                          var_name='year', value_name='prop_change')
+    df_prop['year'] = df_prop['year'].map({'prop_2050': '2050', 'prop_2100': '2100'})
+    df_prop['zone_name'] = df_prop['zone_name'].replace(zone_dict)
+    df_prop_filtered = df_prop[~df_prop['zone_name'].isin(exclude_zones)]
+    
+    df_summary = df_summary[df_summary.zone_name != 'boreal desert']
+    df_prop_filtered = df_prop_filtered[df_prop_filtered.zone_name != 'boreal desert']
+    
+    
+    if not include_polar:
+        df_summary = df_summary[df_summary.zone_name != 'polar desert']
+        df_prop_filtered = df_prop_filtered[df_prop_filtered.zone_name != 'polar desert']
+
+    period_palette = {
+        "2000": "#E0901F",
+        "2050": "#C7141A",
+        "2100": "#78286B"
+    }
+    
+    fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(8, 8), sharex=True)
+    
+    sns.barplot(
+        data=df_summary,
+        x='zone_name',
+        y='mean',
+        order=[zone for zone in zones if zone in df_summary['zone_name'].values],
+        hue_order=['2000', '2050', '2100'],
+        palette=period_palette,
+        ax=ax1,
+        hue='year',
+    )
+    for bar in ax1.patches:
+        x = bar.get_x() + bar.get_width()/2
+        y = bar.get_height()
+        match = df_summary[np.isclose(df_summary['mean'], y, atol=1e-5)]
+        if not match.empty:
+            row = match.iloc[0]
+            lower = np.maximum(0, row['mean'] - row['p05'])
+            upper = np.maximum(0, row['p95'] - row['mean'])
+            ax1.errorbar(
+                x=x, y=y, yerr=np.array([[lower], [upper]]),
+                fmt='none', ecolor='k', elinewidth=1.5, capsize=2
+            )
+            
+    ax1.set_ylabel("Total Land Area (km$^2$ x10$^6$)")
+    ax1.set_xlabel('')
+    
+    sns.boxplot(
+        data=df_prop_filtered,
+        x='zone_name',
+        y='prop_change',
+        hue='year',
+        order=[zone for zone in zones if zone in df_prop_filtered['zone_name'].values],
+        palette=period_palette,
+        ax=ax2,
+        fliersize=0,
+        boxprops={'alpha': 0.5},
+        legend=False,
+    )
+    sns.stripplot(
+        data=df_prop_filtered,
+        x='zone_name',
+        y='prop_change',
+        hue='year',
+        order=[zone for zone in zones if zone in df_prop_filtered['zone_name'].values],
+        palette=period_palette,
+        ax=ax2,
+        dodge=True,
+        alpha=0.4,
+        size=3,
+        legend=False
+    )
+    ax2.axhline(0, color='black', lw=1, linestyle='dashed')
+    ax2.set_ylabel('Proportion Land Area Change \n from 2000 (%)')
+    ax2.set_xlabel(None)
+
+    plt.xticks(rotation=45, ha="right")
+    plt.tight_layout()
+    ax1.legend(loc="lower center",
+               bbox_to_anchor=(1.1, -.2),
+               title="Year",
+               title_fontsize=12,
+               fontsize=10)
