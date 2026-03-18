@@ -1,5 +1,6 @@
 import os
 import glob
+import functools
 import xarray as xr
 import numpy as np
 import xesmf as xe
@@ -7,12 +8,6 @@ from dataclasses import dataclass
 from .config import get_tape, get_top_dir, get_hist_member
 
 _YEAR_SSP_FIRST = 2015
-
-@dataclass
-class FieldFiles:
-    field: str
-    files: list[list[str]]  # list of file lists, one per ensemble
-    valid_ensembles: list[str]
 
 def get_all_lens2_ensembles(ssp: str='BSSP370') -> list[str]:
     """Returns list of all ensemble strings for requested SSP scenario
@@ -125,7 +120,6 @@ def get_file_dict(ensemble_member: str, field: str, ssp: str='BSSP370',
             
     return file_paths
 
-
 def get_lens2_files(ensembles: list[str], field: str, first_year: int,
               last_year: int, ssp: str='BSSP370', frequency: str='monthly', 
               component: str='lnd') -> tuple[list[list[str]], list[str]]:
@@ -184,18 +178,6 @@ def get_lens2_files(ensembles: list[str], field: str, first_year: int,
 
     return all_files, valid_ensembles
 
-def all_equal_files(files: list[str]) -> bool:
-    """Checks if all file paths are the same in a list
-
-    Args:
-        files (list[str]): list of input file paths
-
-    Returns:
-        bool: if all file paths are the same
-    """
-    num_files = np.array([len(ensemble_files) for ensemble_files in files])
-    return np.sum(num_files == num_files[0]) == len(num_files)
-
 def preprocess_lats(ds: xr.Dataset) -> xr.Dataset:
     """Preprocess a dataset by rounding latitudes and longitudes
     Needed for combining CAM runs across two different SSPs
@@ -215,23 +197,22 @@ def preprocess_lats(ds: xr.Dataset) -> xr.Dataset:
 def ensure_list(x):
     return x if isinstance(x, (list, tuple)) else [x]
 
-def collect_field_files(ensembles: list[str], field: str, first_year: int, last_year: int,
-                        ssp: str, frequency: str, component: str) -> FieldFiles:
-    files, valid_ensembles = get_lens2_files(
-        ensembles, field, first_year, last_year, ssp, frequency, component
-    )
-    return FieldFiles(field=field, files=files, valid_ensembles=valid_ensembles)
-    
-def get_lens2_data(ensembles: list[str], fields: list[str], 
+def preprocess(ds, data_vars, preprocess_latitudes):
+    ds = ds[data_vars]
+    if preprocess_latitudes:
+        ds = preprocess_lats(ds)
+    return ds
+
+def get_lens2_data(ensembles: list[str], fields: list[str] | str, 
              first_year: int, last_year: int, ssp: str='BSSP370',
              frequency: str='monthly', component: str='lnd',
-             chunks={'time': 1000}, preprocess_latitudes: bool=False) -> xr.Dataset:
+             chunks={'time': 100}, preprocess_latitudes: bool=False) -> xr.Dataset:
     """Returns dataset of LENS2 data across all requested ensembles members and years, 
     including the requested fields
 
     Args:
         ensembles (list[str]): list of ensemble strings to get
-        fields (list[str]): list of variable fields to include
+        fields (list[str] | str): list of variable fields to include
         first_year (int): first year in simulation to get
         last_year (int): last year in simulation to get
         ssp (str, optional): SSP scenario string. Defaults to 'BSSP370'
@@ -243,68 +224,48 @@ def get_lens2_data(ensembles: list[str], fields: list[str],
     Returns:
         xr.Dataset: output dataset
     """
-
-    fields = ensure_list(fields)
-    ds = xr.Dataset()    
     
-    # process each field independently
+    fields = ensure_list(fields)
+    
+    out_ds = xr.Dataset()
     for field in fields:
-        field_files = collect_field_files(
-            ensembles=ensembles,
-            field=field,
-            first_year=first_year,
-            last_year=last_year,
-            ssp=ssp,
-            frequency=frequency,
-            component=component,
+        files, valid_ensembles = get_lens2_files(
+            ensembles, field, first_year, last_year, ssp, frequency, component
         )
         
-        ensemble_da = xr.DataArray(field_files.valid_ensembles, dims='ensemble', name='ensemble')
-        dims = [ensemble_da, 'time']
-
-        if all_equal_files(field_files.files): 
-            # read all data in one go
-            if preprocess_latitudes:
-                ds_field = xr.open_mfdataset(field_files.files, combine='nested', 
-                                    parallel=True, concat_dim=dims, chunks=chunks,
-                                    preprocess=preprocess_lats, coords='minimal')
-            else:
-                ds_field = xr.open_mfdataset(field_files.files, combine='nested', 
-                        parallel=True, concat_dim=dims, chunks=chunks)
-        else:      
-            # read data one member at a time and then concat
-            data_sets = []
-            for file_list in field_files.files:
-                if preprocess_latitudes:
-                    data_sets.append(xr.open_mfdataset(file_list, combine='nested', 
-                                                    parallel=True, concat_dim=['time'], 
-                                                    chunks=chunks,
-                                                    preprocess=preprocess_lats,
-                                                    coords='minimal'))
-                else:
-                    data_sets.append(xr.open_mfdataset(file_list, combine='nested', 
-                                parallel=True, concat_dim=['time'], 
-                                chunks=chunks))
-            ds_field = xr.concat(data_sets, dim=ensemble_da)
-        ds[field] = ds_field[field]
-    # grab one copy of the various extra variables, e.g. landfrac, area
-    tmp_raw = xr.open_dataset(field_files.files[0][0])
-
+        ensemble_da = xr.DataArray(valid_ensembles, dims='ensemble', name='ensemble')
+        data_sets = []
+        for file_list in files:
+            data_sets.append(
+                xr.open_mfdataset
+                (
+                    file_list,
+                    combine='nested',
+                    concat_dim='time',
+                    parallel=True,
+                    engine='h5netcdf',
+                    chunks=chunks,
+                    coords='minimal',
+                )
+            )
+        ds_field = xr.concat(data_sets, dim='ensemble')
+        
+        out_ds[field] = ds_field[field]
+        
+    tmp_raw = xr.open_dataset(files[0][0])
     if preprocess_latitudes:
         tmp = preprocess_lats(tmp_raw)
     else:
         tmp = tmp_raw
-    for variable in tmp.data_vars:
-        if 'time' not in tmp[variable].coords:
-            ds[variable] = tmp[variable]
-
-    # quick fix to adjust time vector for monthly data        
+    for variable in ['area', 'landfrac', 'landmask']:
+        out_ds[variable] = tmp[variable]
+        
     if frequency == 'monthly':
-        num_months = len(ds.time)
-        yr0 = ds['time.year'][0].values
-        ds['time'] = xr.cftime_range(str(yr0), periods=num_months, freq='MS')
-
-    return ds.sel(time=slice(str(first_year), str(last_year)))
+        t_start = f"{first_year}-01-01"
+        out_ds['time'] = xr.cftime_range(start=t_start, periods=len(out_ds.time),
+                                            freq='MS', calendar='noleap')
+        
+    return out_ds.sel(time=slice(str(first_year), str(last_year)))
 
 def get_target_grid(ds: xr.Dataset, var: str) -> xr.Dataset:
     """Creates a target grid from an input dataset for regridding

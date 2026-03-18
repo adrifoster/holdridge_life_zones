@@ -35,8 +35,7 @@ _LAT_ALT_DICT = {1: 0,
                  44: 37,
                  45: 38}
 
-def get_holdridge_climate(ds: xr.Dataset, ds_frost: xr.Dataset, elevation: xr.DataArray, 
-                          frost_temp_var: str='TSA', frost_frequency: str='hourly') -> xr.Dataset:
+def get_holdridge_climate(ds: xr.Dataset, elevation: xr.DataArray) -> xr.Dataset:
     """Process LENS datasets to calculate annual values needed to calculate Holdridge Life
     Zones
 
@@ -52,11 +51,6 @@ def get_holdridge_climate(ds: xr.Dataset, ds_frost: xr.Dataset, elevation: xr.Da
     Returns:
         xr.Dataset: output dataset with required variables to calculate Holdridge Life Zones
     """
-    
-    # annual get frost days
-    frost_temp = ds_frost[frost_temp_var] - 273.15
-    frost_days = get_frost_days(frost_temp, frequency=frost_frequency)
-    frost_days.name = 'frost_days'
     
     tempC = ds.TSA - 273.15
     
@@ -86,14 +80,11 @@ def get_holdridge_climate(ds: xr.Dataset, ds_frost: xr.Dataset, elevation: xr.Da
     pet_ratio_pm_co2 = pet_annual_co2/precipitation
     pet_ratio_pm_co2.name = 'pet_ratio_pm_co2'
     
-    pet_ratio_hold = (biotemperature*58.93)/precipitation
-    pet_ratio_hold.name = 'pet_ratio_hold'
-    
     elevation.name = 'elevation'
     
     return xr.merge([biotemperature, sealevel_temp, pet_ratio_pm_hist, pet_ratio_pm_co2,
-                     pet_annual_hist, pet_annual_co2, pet_ratio_hold, precipitation, 
-                     mean_annual_temp, frost_days, elevation])
+                     pet_annual_hist, pet_annual_co2, precipitation, 
+                     mean_annual_temp, elevation])
 
 def get_frost_days(tempC: xr.DataArray, frequency: str='hourly') -> xr.DataArray:
     """Calculates annual frost days
@@ -106,14 +97,16 @@ def get_frost_days(tempC: xr.DataArray, frequency: str='hourly') -> xr.DataArray
         xr.DataArray: annual frost days
     """
     # if frequency is hourly, get daily minimum temperature
+    tempC = tempC.chunk({'ensemble': 2, 'time': 1000, 'lat': -1, 'lon': -1})
     if frequency == 'hourly':
         tmin = tempC.resample(time="1D").min()
     else:
         tmin = tempC
+    tmin = tmin.chunk({'ensemble': 5, 'time': 365, 'lat': -1, 'lon': -1})
     
     # create mask of below zero and sum to get annual frost days
     below_zero = (tmin < 0.0)*1.0
-    return below_zero.groupby('time.year').sum().compute()
+    return below_zero.groupby('time.year').sum()
 
 def calculate_biotemperature(temp_C: xr.DataArray) -> xr.DataArray:
     """Calculates biotemperature from input temperature
@@ -182,7 +175,8 @@ def calculate_penman_monteith_pet(wind_10m: xr.DataArray, tempC: xr.DataArray,
                                   rh: xr.DataArray, flds: xr.DataArray, 
                                   fire: xr.DataArray, fsds: xr.DataArray,
                                   fsr: xr.DataArray, pbot: xr.DataArray,
-                                  pco2: xr.DataArray, co2_fert=False) -> xr.DataArray:
+                                  pco2: xr.DataArray, co2_fert=False,
+                                  rs_slope=0.05) -> xr.DataArray:
     """Calculates PET based on the FAO Penman-Monteith method
 
     Args:
@@ -217,14 +211,15 @@ def calculate_penman_monteith_pet(wind_10m: xr.DataArray, tempC: xr.DataArray,
     vpd = esat_kpa - eact_kpa
     
     # net radiation [W/m2]
-    rn = calculate_net_radiation(flds, fire, fsds, fsr)*86400/1e6 
+    rn = calculate_net_radiation(flds, fire, fsds, fsr)*86400/1e6 # convert to MJ/m2/day
     
     delta = (4098 * (esat_kpa)) / ((tempC + 237.3)**2)
     
     numerator = (0.408 * delta * (rn - 0.0)) + (GAMMA * (900 / (tempC + 273.15)) * u2 * vpd)
     if co2_fert:
         co2 = (pco2/pbot)*1E6
-        denominator = delta + GAMMA * (1 + u2*(0.34 + 2.4E-4*(co2 - 300)))
+        #denominator = delta + GAMMA * (1 + u2*(0.34 + 2.4E-4*(co2 - 300)))
+        denominator = delta + GAMMA * (1 + u2*(0.34 + (rs_slope/208)*(co2 - 300)))
     else:
         denominator = delta + GAMMA * (1 + 0.34 * u2)
     
@@ -737,7 +732,7 @@ def map_zone(val, mapping):
 def classify_average_hlz(rolling_dir: str, holdridge_dat: pd.DataFrame,
                          supertropical_dat: pd.DataFrame,
                          holdridge_zones: list[str], latzone_dir: str, biozone_dir: str,
-                         out_dir: str, ssp: str, pet_type='pm'):
+                         out_dir: str, ssp: str, pet_type='pm_co2'):
     """Classifies Holdridge Life Zones across an average dataset
 
     Args:
@@ -760,14 +755,18 @@ def classify_average_hlz(rolling_dir: str, holdridge_dat: pd.DataFrame,
                                                 f'latzones_rolling_average_{ssp}.nc'))
     biozones = xr.open_dataset(os.path.join(biozone_dir,
                                                 f'biozones_rolling_average_{ssp}.nc'))
+    pet_ratio_co2 = xr.open_dataset(os.path.join(rolling_dir, f'pet_ratio_pm_co2_rolling_{ssp}.nc'))
     
     biotemp_av = biotemp.mean(dim='ensemble')
     pet_rat_pm_av = pet_ratio_pm.mean(dim='ensemble')
+    pet_rat_pm_co2_av = pet_ratio_co2.mean(dim='ensemble')
     pet_rat_hold_av = pet_ratio_hold.mean(dim='ensemble')
     precip_av = precip.mean(dim='ensemble')
     tempc_av = tempc.mean(dim='ensemble')
     
+    
     clim_dat = xr.merge([biotemp_av, pet_rat_pm_av, pet_rat_hold_av,
+                         pet_rat_pm_co2_av,
                          precip_av, tempc_av, frost_free, latzones,
                          biozones])
     hlz_ds = get_hlz_classification(clim_dat, holdridge_dat, supertropical_dat,
@@ -777,7 +776,7 @@ def classify_average_hlz(rolling_dir: str, holdridge_dat: pd.DataFrame,
 def classify_all_hlz(rolling_dir: str, holdridge_dat: pd.DataFrame,
                      supertropical_dat: pd.DataFrame,
                      holdridge_zones: list[str], latzone_dir: str, biozone_dir: str,
-                     out_dir: str, ssp: str, pet_type='pm', average_precip=False):
+                     out_dir: str, ssp: str, pet_type='pm_co2', average_precip=False):
     """Classifies Holdridge Life Zones across an entire ensemble dataset
 
     Args:
@@ -796,10 +795,12 @@ def classify_all_hlz(rolling_dir: str, holdridge_dat: pd.DataFrame,
     precip = xr.open_dataset(os.path.join(rolling_dir, f'precipitation_rolling_{ssp}.nc'))
     tempc = xr.open_dataset(os.path.join(rolling_dir, f'tempC_rolling_{ssp}.nc'))
     frost_free = xr.open_dataset(os.path.join(rolling_dir, f'frost_free_rolling_{ssp}.nc'))
+    pet_ratio_co2 = xr.open_dataset(os.path.join(rolling_dir, f'pet_ratio_pm_co2_rolling_{ssp}.nc'))
     
     if average_precip:
         pet_ratio_pm_av = pet_ratio_pm.mean(dim='ensemble')
         pet_rat_hold_av = pet_ratio_hold.mean(dim='ensemble')
+        pet_ratio_co2_av = pet_ratio_co2.mean(dim='ensemble')
         precip_av = precip.mean(dim='ensemble')
     
     
@@ -814,6 +815,7 @@ def classify_all_hlz(rolling_dir: str, holdridge_dat: pd.DataFrame,
             clim_dat = xr.merge([biotemp.sel(ensemble=ens),
                                 pet_ratio_pm_av,
                                 pet_rat_hold_av,
+                                pet_ratio_co2_av,
                                 precip_av,
                                 tempc.sel(ensemble=ens),
                                 frost_free.sel(ensemble=ens),
@@ -822,6 +824,7 @@ def classify_all_hlz(rolling_dir: str, holdridge_dat: pd.DataFrame,
             clim_dat = xr.merge([biotemp.sel(ensemble=ens),
                     pet_ratio_pm.sel(ensemble=ens),
                     pet_ratio_hold.sel(ensemble=ens),
+                    pet_ratio_co2.sel(ensemble=ens),
                     precip.sel(ensemble=ens),
                     tempc.sel(ensemble=ens),
                     frost_free.sel(ensemble=ens),
@@ -834,7 +837,7 @@ def classify_all_hlz(rolling_dir: str, holdridge_dat: pd.DataFrame,
 def get_hlz_classification(clim_dat: xr.Dataset, holdridge_dat: pd.DataFrame,
                            supertropical_dat: pd.DataFrame,
                             holdridge_zones: list[str],
-                            pet_type='pm') -> xr.Dataset:
+                            pet_type='pm_co2') -> xr.Dataset:
     """Classify gridcells into Holdridge Life Zones for each year in a dataset
 
     Args:
@@ -874,7 +877,7 @@ def get_hlz_classification(clim_dat: xr.Dataset, holdridge_dat: pd.DataFrame,
 def classify_holdridge_hexagons(dat: xr.Dataset, holdridge_dat: pd.DataFrame,
                                 supertropical_dat: pd.DataFrame,
                                 holdridge_zones, type: str='euclid',
-                                pet_type='pm') -> xr.DataArray:
+                                pet_type='pm_co2') -> xr.DataArray:
     """Classify Holdridge Life Zones for a set of gridcells
 
     Args:
@@ -902,6 +905,8 @@ def classify_holdridge_hexagons(dat: xr.Dataset, holdridge_dat: pd.DataFrame,
     dat_flat = dat.stack(grid=('lat', 'lon'))
     if pet_type == 'pm':
         pet_vals = dat_flat['pet_ratio_pm'].values[:, np.newaxis]
+    elif pet_type == 'pm_co2':
+        pet_vals = dat_flat['pet_ratio_pm_co2'].values[:, np.newaxis]
     else:
         pet_vals = dat_flat['pet_ratio_hold'].values[:, np.newaxis]
         
@@ -935,6 +940,8 @@ def classify_holdridge_hexagons(dat: xr.Dataset, holdridge_dat: pd.DataFrame,
         
         if pet_type == 'pm':
             pet_flat = dat_flat['pet_ratio_pm'].values
+        elif pet_type == 'pm_co2':
+            pet_flat = dat_flat['pet_ratio_pm_co2'].values
         else:
             pet_flat = dat_flat['pet_ratio_hold'].values
             
@@ -1021,7 +1028,7 @@ def euclidean_distance(pet_1: np.array, pet_2: np.array, biotemp_1: np.array,
     
     precip_dist = get_squared_diff(precip_1, precip_2, lognorm=True)
     
-    return np.sqrt(pet_dist + temp_dist + precip_dist)
+    return np.sqrt(pet_dist + temp_dist)
 
 def get_squared_diff(da1: np.array, da2: np.array, lognorm: bool=False) -> np.array:
     """Get squared difference between two input arrays
@@ -1219,7 +1226,7 @@ def get_all_slopes_pvals(data_dir: str, ssp: str, out_dir: str, tstart: int=2000
         arid = xr.open_dataset(os.path.join(data_dir, f'pet_ratio_pm_rolling_{ssp}.nc'))
         ds = xr.merge([biotemp, precip, arid])
     else:
-        ds = xr.open_dataset(os.path.join(data_dir, f'lens_clim_dat_{ssp}.nc'))
+        ds = xr.open_dataset(os.path.join(data_dir, f'lens_clim_{ssp}.nc'))
     
     slope_dats = []
     slope_dats_T = []
@@ -1306,7 +1313,7 @@ def calculate_climate_slopes_pvals(ens_dat: xr.Dataset, transform: bool=True) ->
     if transform:
         T_da = np.log2(xr.where(ens_dat.biotemperature >= 0.1875, ens_dat.biotemperature, 0.1875))
         P_da = np.log2(xr.where(ens_dat.precipitation >= 62.5, ens_dat.precipitation, 62.5))
-        A_da = np.log2(xr.where(ens_dat.pet_ratio_pm >= 0.125, ens_dat.pet_ratio_pm, 0.125))
+        A_da = np.log2(xr.where(ens_dat.pet_ratio_pm_co2 >= 0.125, ens_dat.pet_ratio_pm_co2, 0.125))
     else:
         T_da = ens_dat.biotemperature
         P_da = ens_dat.precipitation
