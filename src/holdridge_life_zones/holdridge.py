@@ -35,7 +35,8 @@ _LAT_ALT_DICT = {1: 0,
                  44: 37,
                  45: 38}
 
-def get_holdridge_climate(ds: xr.Dataset, elevation: xr.DataArray) -> xr.Dataset:
+def get_holdridge_climate(ds: xr.Dataset, ds_hourly: xr.Dataset, 
+                          elevation: xr.DataArray) -> xr.Dataset:
     """Process LENS datasets to calculate annual values needed to calculate Holdridge Life
     Zones
 
@@ -51,6 +52,11 @@ def get_holdridge_climate(ds: xr.Dataset, elevation: xr.DataArray) -> xr.Dataset
     Returns:
         xr.Dataset: output dataset with required variables to calculate Holdridge Life Zones
     """
+    
+    # calculate frost days
+    frost_temp = ds_hourly['TSA'] - 273.15
+    frost_days = get_frost_days(frost_temp, frequency='hourly')
+    frost_days.name = 'frost_days'
     
     tempC = ds.TSA - 273.15
     
@@ -795,7 +801,7 @@ def classify_all_hlz(rolling_dir: str, holdridge_dat: pd.DataFrame,
     precip = xr.open_dataset(os.path.join(rolling_dir, f'precipitation_rolling_{ssp}.nc'))
     tempc = xr.open_dataset(os.path.join(rolling_dir, f'tempC_rolling_{ssp}.nc'))
     frost_free = xr.open_dataset(os.path.join(rolling_dir, f'frost_free_rolling_{ssp}.nc'))
-    pet_ratio_co2 = xr.open_dataset(os.path.join(rolling_dir, f'pet_ratio_pm_co2_rolling_{ssp}.nc'))
+    pet_ratio_co2 = xr.open_dataset(os.path.join(rolling_dir, f'pet_ratio_pm_co2_rolling_{ssp}_yang.nc'))
     
     if average_precip:
         pet_ratio_pm_av = pet_ratio_pm.mean(dim='ensemble')
@@ -855,7 +861,6 @@ def get_hlz_classification(clim_dat: xr.Dataset, holdridge_dat: pd.DataFrame,
     for year in years:
         sub = clim_dat.sel(year=year)
         hlz_dat.append(classify_holdridge_hexagons(sub, holdridge_dat, supertropical_dat,
-                                                   holdridge_zones, type='euclid',
                                                    pet_type=pet_type))
     zones = xr.concat(hlz_dat, dim='year')
     zones = zones.assign_coords(variable=("year", years))
@@ -876,7 +881,6 @@ def get_hlz_classification(clim_dat: xr.Dataset, holdridge_dat: pd.DataFrame,
 
 def classify_holdridge_hexagons(dat: xr.Dataset, holdridge_dat: pd.DataFrame,
                                 supertropical_dat: pd.DataFrame,
-                                holdridge_zones, type: str='euclid',
                                 pet_type='pm_co2') -> xr.DataArray:
     """Classify Holdridge Life Zones for a set of gridcells
 
@@ -890,12 +894,6 @@ def classify_holdridge_hexagons(dat: xr.Dataset, holdridge_dat: pd.DataFrame,
         xr.DataArray: holdridge life zones
     """
     
-    zone_subsets = {
-        z: holdridge_dat[holdridge_dat.latitude_zone == z].copy()
-        for z in holdridge_dat.latitude_zone.unique()
-    }
-    zone_subsets["subtropical"] = zone_subsets["warm temperate"]
-    
     # grab centroid data
     hold_pet = holdridge_dat['PET_ratio'].values
     hold_temp = holdridge_dat['biotemp'].values
@@ -907,8 +905,11 @@ def classify_holdridge_hexagons(dat: xr.Dataset, holdridge_dat: pd.DataFrame,
         pet_vals = dat_flat['pet_ratio_pm'].values[:, np.newaxis]
     elif pet_type == 'pm_co2':
         pet_vals = dat_flat['pet_ratio_pm_co2'].values[:, np.newaxis]
-    else:
+    elif pet_type == 'hold':
         pet_vals = dat_flat['pet_ratio_hold'].values[:, np.newaxis]
+    else:
+        ValueError("Incorrect pet_type specified.")
+        return None
         
     biotemp_vals = dat_flat['biotemperature'].values[:, np.newaxis]
     precip_vals = dat_flat['precipitation'].values[:, np.newaxis]
@@ -928,53 +929,11 @@ def classify_holdridge_hexagons(dat: xr.Dataset, holdridge_dat: pd.DataFrame,
     biome_labels = holdridge_dat['biome'].values[best_idx]
     region_labels_lat = holdridge_dat['latitude_region'].values[best_idx]
     lat_zone = holdridge_dat['latitude_zone'].values[best_idx]
-    
-    # get temperature region per gridcell
-    region_vals = dat_flat['altitude_zone'].astype(str).values
-    
-    if type == 'by_zone':
-        hzones = np.char.add(np.char.add(region_vals.astype(str), ' '),
-                             biome_labels.astype(str))
-        
-        biotemp_flat = dat_flat['biotemperature'].values
-        
-        if pet_type == 'pm':
-            pet_flat = dat_flat['pet_ratio_pm'].values
-        elif pet_type == 'pm_co2':
-            pet_flat = dat_flat['pet_ratio_pm_co2'].values
-        else:
-            pet_flat = dat_flat['pet_ratio_hold'].values
-            
-        precip_flat = dat_flat['precipitation'].values
-        
-        full_mask = ~np.isin(hzones, holdridge_zones)
-        bad_region = region_vals[full_mask]
-        all_regions = np.unique(bad_region)
-        
-        for region in np.unique(all_regions):
-            mask = full_mask & (region_vals == region)
-            bad_pet = pet_flat[mask][:, None]
-            bad_temp = biotemp_flat[mask][:, None]
-            bad_precip = precip_flat[mask][:, None]
-
-            sub = zone_subsets[region]
-            pet = sub['PET_ratio'].values
-            temp = sub['biotemp'].values
-            precip = sub['precip'].values
-
-            dist = euclidean_distance(
-                bad_pet, pet,
-                bad_temp, temp,
-                bad_precip, precip
-            )
-            idx = np.argmin(dist, axis=1)
-            hzones[mask] = region + " " + sub['biome'].values[idx]
-            
-    else:
-        # correct for frost free areas
-        hzones = region_labels_lat.copy()
-        is_sub_tropical = (lat_zone == 'warm temperate') & frost_free  
-        hzones[is_sub_tropical] = 'subtropical ' + biome_labels[is_sub_tropical]
+      
+    # correct for frost free areas
+    hzones = region_labels_lat.copy()
+    is_sub_tropical = (lat_zone == 'warm temperate') & frost_free  
+    hzones[is_sub_tropical] = 'subtropical ' + biome_labels[is_sub_tropical]
         
     # add this for new "no analog" climates
     is_super_tropical = (tempc_vals > 30.0)
@@ -1028,7 +987,7 @@ def euclidean_distance(pet_1: np.array, pet_2: np.array, biotemp_1: np.array,
     
     precip_dist = get_squared_diff(precip_1, precip_2, lognorm=True)
     
-    return np.sqrt(pet_dist + temp_dist)
+    return np.sqrt(pet_dist + temp_dist + precip_dist)
 
 def get_squared_diff(da1: np.array, da2: np.array, lognorm: bool=False) -> np.array:
     """Get squared difference between two input arrays
@@ -1387,8 +1346,7 @@ def slope_pval(y, t):
     slope, _, _, pval, _ = linregress(t[mask], y[mask])
     return slope, pval
 
-def sum_land_area(hlz_dir: str, ssp: str, collapsed: bool, average: bool,
-                  variable: str, holdridge_zones: list[str], type='hold') -> xr.Dataset:
+def sum_land_area(file: str, variable: str, holdridge_zones: list[str]) -> xr.Dataset:
     """Sum up total land area per HLZ for an input dataset
 
     Args:
@@ -1402,20 +1360,12 @@ def sum_land_area(hlz_dir: str, ssp: str, collapsed: bool, average: bool,
     Returns:
         xr.Dataset: output dataset
     """
-    
-    file = os.path.join(
-        hlz_dir,
-        f"hlz_{'average' if average else 'ens'}"
-        f"{'_collapsed' if collapsed else ''}_{ssp}"
-        f"{'_hold.nc' if type == 'hold' else '.nc'}"
-        
-    )
 
     hlz_ds = xr.open_dataset(file)
     dat = []
-    for i, zone in enumerate(holdridge_zones):
+    for i, _ in enumerate(holdridge_zones):
         sub = xr.where(hlz_ds[variable] == i, 1, 0)
-        land_area = sub*hlz_ds['land_area']
+        land_area = sub*hlz_ds['land_area'].where(hlz_ds.lat > -60)
         land_sum = land_area.sum(dim=['lat', 'lon']).to_dataset(name='zone_area')
         dat.append(land_sum)
     land_zones = xr.concat(dat, dim='zone_name')
@@ -1532,8 +1482,9 @@ def get_mode_and_confidence(da):
 
 def get_transition_matrix(ds, variable, tstart, tend):
     
-    ds_start = ds.sel(year=tstart)[variable]
-    ds_end = ds.sel(year=tend)[variable]
+    ds = ds.where(ds.lat > -60.0)
+    ds_start = (ds.sel(year=tstart)[variable])
+    ds_end = (ds.sel(year=tend)[variable])
     ds_land_area = ds.land_area
     
     all_transitions = []
@@ -2278,3 +2229,22 @@ def get_perc_land_change(da, land_area, landfrac, y1, y2):
 
     return prop_dat
 
+def calculate_land_area_diffs(land_area_df):
+    df_pivot = land_area_df.pivot(
+        index=['zone_name', 'ensemble'],
+        columns='period', 
+        values='zone_area_km6'
+    )
+    df_diff = df_pivot.reset_index()
+    df_diff['diff_2100'] = df_diff['SSP-370'] - df_diff['contemporary']
+    df_diff['diff_2050'] = df_diff['midcentury-SSP-370'] - df_diff['contemporary']
+    
+    df_diff['prop_2100'] = (df_diff['SSP-370'] - df_diff['contemporary'])/df_diff['contemporary']*100.0
+    df_diff['prop_2050'] = (df_diff['midcentury-SSP-370'] - df_diff['contemporary'])/df_diff['contemporary']*100.0
+
+    noise = df_diff.groupby('zone_name')['contemporary'].std()
+    df_diff['baseline_std'] = df_diff['zone_name'].map(noise)
+    df_diff['std_2050'] = df_diff['diff_2050'] / df_diff['baseline_std']
+    df_diff['std_2100'] = df_diff['diff_2100']  / df_diff['baseline_std']
+
+    return df_diff

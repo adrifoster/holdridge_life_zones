@@ -520,7 +520,7 @@ def plot_elevation(data):
     ax.gridlines(draw_labels=True, dms=True, x_inline=False, y_inline=False)
     ax.set_extent([-180, 180, -60, 90], crs=ccrs.PlateCarree())
     
-def plot_ssp3_land_area_change(df, zones, include_polar=True):
+def plot_ssp3_land_area_change(df, zones):
     
     replace_dict = {'historical': '1900',
                     'contemporary': '2000',
@@ -536,8 +536,7 @@ def plot_ssp3_land_area_change(df, zones, include_polar=True):
     df['year'] = df['period'].replace(replace_dict)
     df = df[df['year'] != '1900']
     
-    if not include_polar:
-        df = df[df.zone_name != 'polar desert']
+    df = df[df.zone_name != 'boreal desert']
 
     period_palette = {
         "2000": "#E0901F",
@@ -555,6 +554,7 @@ def plot_ssp3_land_area_change(df, zones, include_polar=True):
         hue='year',
     )
     for bar, (_, row) in zip(ax.patches, df.iterrows()):
+        print(row['mean'], row['p05'])
         x = bar.get_x() + bar.get_width()/2
         y = bar.get_height()
         ym = row['mean']

@@ -1,10 +1,8 @@
 import os
 import glob
-import functools
 import xarray as xr
 import numpy as np
 import xesmf as xe
-from dataclasses import dataclass
 from .config import get_tape, get_top_dir, get_hist_member
 
 _YEAR_SSP_FIRST = 2015
@@ -229,11 +227,10 @@ def get_lens2_data(ensembles: list[str], fields: list[str] | str,
     
     out_ds = xr.Dataset()
     for field in fields:
-        files, valid_ensembles = get_lens2_files(
+        files, _ = get_lens2_files(
             ensembles, field, first_year, last_year, ssp, frequency, component
         )
         
-        ensemble_da = xr.DataArray(valid_ensembles, dims='ensemble', name='ensemble')
         data_sets = []
         for file_list in files:
             data_sets.append(
@@ -243,7 +240,6 @@ def get_lens2_data(ensembles: list[str], fields: list[str] | str,
                     combine='nested',
                     concat_dim='time',
                     parallel=True,
-                    engine='h5netcdf',
                     chunks=chunks,
                     coords='minimal',
                 )
