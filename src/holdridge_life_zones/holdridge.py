@@ -10,87 +10,7 @@ from scipy.spatial import cKDTree
 import gc
 
 _TEMP_LIMITS = [0.375, 3, 6, 12, 24]
-_TEMP_LIMITS_LAT = [0.375, 3, 6, 12, 24] #[0.567, 3.36, 6.72, 13.44, 26.89]
-_LAT_ALT_DICT = {1: 0,
-                 6: 2,
-                 7: 3,
-                 8: 4,
-                 9: 5,
-                 15: 10,
-                 16: 11,
-                 17: 12,
-                 18: 13,
-                 19: 14,
-                 26: 20,
-                 27: 21,
-                 28: 22,
-                 29: 23,
-                 30: 24,
-                 31: 25,
-                 39: 32,
-                 40: 33,
-                 41: 34,
-                 42: 35,
-                 43: 36,
-                 44: 37,
-                 45: 38}
 
-def get_holdridge_climate(ds: xr.Dataset, ds_hourly: xr.Dataset, 
-                          elevation: xr.DataArray) -> xr.Dataset:
-    """Process LENS datasets to calculate annual values needed to calculate Holdridge Life
-    Zones
-
-    Args:
-        ds (xr.Dataset): LENS dataset, including variables TSA, RAIN, SNOW, U10, RH, 
-            FLDS, FIRE, FSDS, FSR, PBOT, and PCO2 
-        ds_frost (xr.Dataset): dataset with variable to calculate frost days
-        elevation (xr.DataArray): elevation dataset [m]
-        frost_temp_var (str, optional): variable used to calculate frost days on ds_frost 
-            dataset. Defaults to 'TSA'.
-        frost_frequency (str, optional): Frequency of ds_frost dataset. Defaults to 'hourly'.
-
-    Returns:
-        xr.Dataset: output dataset with required variables to calculate Holdridge Life Zones
-    """
-    
-    # calculate frost days
-    frost_temp = ds_hourly['TSA'] - 273.15
-    frost_days = get_frost_days(frost_temp, frequency='hourly')
-    frost_days.name = 'frost_days'
-    
-    tempC = ds.TSA - 273.15
-    
-    # calculate biotemperature, sea-level temperature, and MAT
-    biotemperature = calculate_biotemperature(tempC)
-    sealevel_temp = calculate_sealevel_biotemp(tempC, elevation)
-    mean_annual_temp = calculate_annual_mean(tempC).to_dataset(name='tempC')
-    
-    # calculate annual precipitation
-    precipitation = calculate_annual_precip(ds.RAIN, ds.SNOW)
-    
-    # PET
-    pet_pm_hist = calculate_penman_monteith_pet(ds.U10, tempC, ds.RH2M, ds.FLDS, ds.FIRE,
-                                           ds.FSDS, ds.FSR, ds.PBOT, ds.PCO2)
-    pet_annual_hist = calculate_annual_sum(pet_pm_hist)
-    pet_annual_hist.name = 'PET_pm_hist'
-    
-    pet_pm_co2 = calculate_penman_monteith_pet(ds.U10, tempC, ds.RH2M, ds.FLDS, ds.FIRE,
-                                           ds.FSDS, ds.FSR, ds.PBOT, ds.PCO2, co2_fert=True)
-    pet_annual_co2 = calculate_annual_sum(pet_pm_co2)
-    pet_annual_co2.name = 'PET_pm_co2'   
-    
-    # Aridity index - three methods
-    pet_ratio_pm_hist = pet_annual_hist/precipitation
-    pet_ratio_pm_hist.name = 'pet_ratio_pm_hist'
-    
-    pet_ratio_pm_co2 = pet_annual_co2/precipitation
-    pet_ratio_pm_co2.name = 'pet_ratio_pm_co2'
-    
-    elevation.name = 'elevation'
-    
-    return xr.merge([biotemperature, sealevel_temp, pet_ratio_pm_hist, pet_ratio_pm_co2,
-                     pet_annual_hist, pet_annual_co2, precipitation, 
-                     mean_annual_temp, elevation])
 
 def get_frost_days(tempC: xr.DataArray, frequency: str='hourly') -> xr.DataArray:
     """Calculates annual frost days
@@ -103,16 +23,107 @@ def get_frost_days(tempC: xr.DataArray, frequency: str='hourly') -> xr.DataArray
         xr.DataArray: annual frost days
     """
     # if frequency is hourly, get daily minimum temperature
-    tempC = tempC.chunk({'ensemble': 2, 'time': 1000, 'lat': -1, 'lon': -1})
     if frequency == 'hourly':
         tmin = tempC.resample(time="1D").min()
     else:
         tmin = tempC
-    tmin = tmin.chunk({'ensemble': 5, 'time': 365, 'lat': -1, 'lon': -1})
     
     # create mask of below zero and sum to get annual frost days
     below_zero = (tmin < 0.0)*1.0
     return below_zero.groupby('time.year').sum()
+
+
+def get_frost_free(frost_days: xr.DataArray, 
+                   frost_days_thresh: float=0.5) -> xr.DataArray:
+    """Calculates a frost-free mask from input frost days and a threshold
+
+    Args:
+        frost_days (xr.DataArray): input frost days
+        frost_days_thresh (float, optional): Frost day threshold. Defaults to 0.5.
+
+    Returns:
+        xr.DataArray: output mask
+    """
+
+    return frost_days < frost_days_thresh
+
+
+def calculate_annual_mean(
+    data_array: xr.DataArray, conversion_factor: float | None=None) -> xr.DataArray:
+    """Calculates annual mean of an input DataArray, applies a conversion factor if supplied
+
+    Args:
+        da (xr.DataArray): input DataArray
+        conversion_factor (float | None, optional): Conversion factor. Defaults to None.
+
+    Returns:
+        xr.DataArray: output DataArray
+    Raises:
+        ValueError: Input must have a 'time' dimension.
+    """
+    if "time" not in data_array.dims:
+        raise ValueError("Input must have a 'time' dimension.")
+
+    if conversion_factor is not None:
+        data_array = data_array*conversion_factor
+        
+    months = data_array["time.daysinmonth"]
+        
+    annual_mean = (months * data_array).groupby("time.year").sum()
+
+    return annual_mean / 365.0
+
+
+def calculate_annual_sum(
+    data_array: xr.DataArray, conversion_factor: float | None=None) -> xr.DataArray:
+    """Calculates annual mean of an input DataArray, applies a conversion factor if supplied
+
+    Args:
+        da (xr.DataArray): input DataArray
+        conversion_factor (float | None, optional): Conversion factor. Defaults to None.
+
+    Returns:
+        xr.DataArray: output DataArray
+    Raises:
+        ValueError: Input must have a 'time' dimension.
+    """
+    if "time" not in data_array.dims:
+        raise ValueError("Input must have a 'time' dimension.")
+
+    if conversion_factor is not None:
+        data_array = data_array*conversion_factor
+        
+    months = data_array["time.daysinmonth"]
+    
+    return (months * data_array).groupby("time.year").sum()
+
+
+def area_mean(da: xr.DataArray, land_area: xr.DataArray,
+              conversion_factor: float | None=None) -> xr.DataArray:
+    """Calculates a global area-weighted mean of a global dataset
+
+    Args:
+        da (xr.DataArray): input data array
+        land_area (xr.DataArray): land area data array
+        conversion_factor (Optional, float): conversion factor, defaults to None
+
+    Returns:
+        xr.DataArray: output data array
+    """
+
+    # update conversion factor if need be
+    land_area = land_area.where(~np.isnan(da))
+    if conversion_factor is None:
+        conversion_factor = 1 / land_area.sum(dim=["lat", "lon"]).values
+
+    # weight by landarea
+    area_weighted = land_area * da
+
+    # calculate area mean
+    weighted_mean = conversion_factor * area_weighted.sum(dim=["lat", "lon"])
+
+    return weighted_mean
+
 
 def calculate_biotemperature(temp_C: xr.DataArray) -> xr.DataArray:
     """Calculates biotemperature from input temperature
@@ -125,8 +136,8 @@ def calculate_biotemperature(temp_C: xr.DataArray) -> xr.DataArray:
     """
     
     # clip temperatures between 0 and 30 °C
-    temp_bio = xr.where(temp_C >= 30, 30, temp_C)
-    temp_bio = xr.where(temp_bio <= 0, 0, temp_bio)
+    temp_bio = xr.where(temp_C >= 30.0, 30.0, temp_C)
+    temp_bio = xr.where(temp_bio <= 0.0, 0.0, temp_bio)
     
     # annual mean biotemperature
     biotemperature = calculate_annual_mean(temp_bio)
@@ -134,6 +145,7 @@ def calculate_biotemperature(temp_C: xr.DataArray) -> xr.DataArray:
     biotemperature.attrs["units"] = "°C"
     
     return biotemperature
+
 
 def calculate_sealevel_biotemp(temp_C: xr.DataArray, 
                              elevation: xr.DataArray) -> xr.DataArray:
@@ -158,7 +170,9 @@ def calculate_sealevel_biotemp(temp_C: xr.DataArray,
     
     return mean_sealevel_temp
 
-def calculate_annual_precip(rain_kg_m2_s: xr.DataArray, snow_kg_m2_s: xr.DataArray) -> xr.DataArray:
+
+def calculate_annual_precip(rain_kg_m2_s: xr.DataArray,
+                            snow_kg_m2_s: xr.DataArray) -> xr.DataArray:
     """Calculates annual precipitation in mm/yr
 
     Args:
@@ -177,12 +191,90 @@ def calculate_annual_precip(rain_kg_m2_s: xr.DataArray, snow_kg_m2_s: xr.DataArr
     precip.attrs["units"] = "mm/year"
     return precip
 
+
+def poly_eval(tempC: xr.DataArray, coeffs: list[float]) -> xr.DataArray:
+    """Helper function for calculating saturation vapor pressure
+
+    Args:
+        tempC (xr.DataArray): input temperature [degC]
+        coeffs (list[float]): coefficients
+
+    Returns:
+        xr.DataArray: saturation vapor pressure [Pa]
+    """
+    
+    esat = 100*(coeffs[0] + tempC*(coeffs[1] + tempC*(coeffs[2] +                
+        tempC*(coeffs[3] + tempC*(coeffs[4] + tempC*(coeffs[5] + tempC*(coeffs[6] +   
+        tempC*(coeffs[7] + tempC*coeffs[8]))))))))
+    
+    return esat
+
+
+def calculate_sat_vapor_press(tempC: xr.DataArray) -> xr.DataArray:
+    """Calculate saturation vapor pressure [Pa] from input temperature [degC]
+
+    Args:
+        tempC (xr.DataArray): input temperature [degC]
+
+    Returns:
+        xr.DataArray: saturation vapor pressure [Pa]
+    """
+    
+    # constants
+    A_WATER = [6.11213476, 0.444007856, 0.143064234E-1, 0.264461437E-3,             
+      0.305903558E-5, 0.196237241E-7, 0.892344772E-10, -0.373208410E-12,     
+      0.209339997E-15]
+    
+    A_ICE = [6.11123516, 0.503109514, 0.188369801E-1, 0.420547422E-3,
+      0.614396778E-5, 0.602780717E-7, 0.387940929E-9, 0.149436277E-11,       
+      0.262655803E-14]
+    
+    mask_water = (tempC >= 0.0) & (tempC <= 100.0)
+    mask_ice = (tempC >= -75.0) & (tempC < 0.0)
+    
+    esat = xr.full_like(tempC, np.nan)
+    
+    esat = esat.where(~mask_water, poly_eval(tempC, A_WATER))
+    esat = esat.where(~mask_ice, poly_eval(tempC, A_ICE))
+    
+    return esat
+
+
+def calculate_vapor_pressure(RH: xr.DataArray, sat_vapor_pressure: xr.DataArray) -> xr.DataArray:
+    """Calculate vapor pressure [Pa]
+
+    Args:
+        RH (xr.DataArray): relative humidity [%]
+        sat_vapor_pressure (xr.DataArray): saturation vapor pressure [Pa]
+
+    Returns:
+        xr.DataArray: vapor pressure [Pa]
+    """
+    return (RH/100)*sat_vapor_pressure
+
+
+def calculate_net_radiation(flds: xr.DataArray, fire: xr.DataArray, fsds: xr.DataArray, 
+                            fsr: xr.DataArray) -> xr.DataArray:
+    """Calculates net radiation
+
+    Args:
+        flds (xr.DataArray): downward longwave radiation [W/m2]
+        fire (xr.DataArray): upward longwave radiation [W/m2]
+        fsds (xr.DataArray): downward shortwave radiation [W/m2]
+        fsr (xr.DataArray): upward shortwave radiation[ W/m2]
+
+    Returns:
+        xr.DataArray: net radiation [W/m2]
+    """
+    return flds - fire + fsds - fsr
+
+
 def calculate_penman_monteith_pet(wind_10m: xr.DataArray, tempC: xr.DataArray,
                                   rh: xr.DataArray, flds: xr.DataArray, 
                                   fire: xr.DataArray, fsds: xr.DataArray,
                                   fsr: xr.DataArray, pbot: xr.DataArray,
-                                  pco2: xr.DataArray, co2_fert=False,
-                                  rs_slope=0.05) -> xr.DataArray:
+                                  pco2: xr.DataArray, co2_fert: bool=True,
+                                  rs_slope: float=0.05) -> xr.DataArray:
     """Calculates PET based on the FAO Penman-Monteith method
 
     Args:
@@ -193,6 +285,12 @@ def calculate_penman_monteith_pet(wind_10m: xr.DataArray, tempC: xr.DataArray,
         fire (xr.DataArray): upward longwave radiation [W/m2]
         fsds (xr.DataArray): downward shortwave radiation [W/m2]
         fsr (xr.DataArray): upward shortwave radiation [W/m2]
+        pbot (xr.DataArray): 
+        pco2 (xr.DataArray): 
+        co2_fert (bool, optional): whether to adjust PET for CO2 fertilization. 
+                                Defaults to True
+        pco2 (float, optional): slope of stomatal resistance to CO2 concentration. 
+                                Defaults to 0.05
 
     Returns:
         xr.DataArray: potential evapotranspiration [mm]
@@ -224,175 +322,86 @@ def calculate_penman_monteith_pet(wind_10m: xr.DataArray, tempC: xr.DataArray,
     numerator = (0.408 * delta * (rn - 0.0)) + (GAMMA * (900 / (tempC + 273.15)) * u2 * vpd)
     if co2_fert:
         co2 = (pco2/pbot)*1E6
-        #denominator = delta + GAMMA * (1 + u2*(0.34 + 2.4E-4*(co2 - 300)))
         denominator = delta + GAMMA * (1 + u2*(0.34 + (rs_slope/208)*(co2 - 300)))
     else:
         denominator = delta + GAMMA * (1 + 0.34 * u2)
     
     return numerator / denominator
 
-def calculate_sat_vapor_press(tempC: xr.DataArray) -> xr.DataArray:
-    """Calculate saturation vapor pressure [Pa] from input temperature [degC]
+def get_holdridge_climate(ds: xr.Dataset, ds_hourly: xr.Dataset, 
+                          elevation: xr.DataArray) -> xr.Dataset:
+    """Process LENS datasets to calculate annual values needed to calculate Holdridge Life
+    Zones
 
     Args:
-        tempC (xr.DataArray): input temperature [degC]
+        ds (xr.Dataset): LENS dataset, including variables TSA, RAIN, SNOW, U10, RH, 
+            FLDS, FIRE, FSDS, FSR, PBOT, and PCO2 
+        ds_frost (xr.Dataset): dataset with variable to calculate frost days
+        elevation (xr.DataArray): elevation dataset [m]
+        frost_temp_var (str, optional): variable used to calculate frost days on ds_frost 
+            dataset. Defaults to 'TSA'.
+        frost_frequency (str, optional): Frequency of ds_frost dataset. 
+        Defaults to 'hourly'.
 
     Returns:
-        xr.DataArray: saturation vapor pressure [Pa]
+        xr.Dataset: output dataset with required variables to calculate Holdridge Life 
+        Zones
     """
     
-    # constants
-    A_WATER = [6.11213476, 0.444007856, 0.143064234E-1, 0.264461437E-3,             
-      0.305903558E-5, 0.196237241E-7, 0.892344772E-10, -0.373208410E-12,     
-      0.209339997E-15]
+    # calculate frost days
+    frost_temp = ds_hourly['TSA'] - 273.15
+    frost_days = get_frost_days(frost_temp, frequency='hourly')
+    frost_days.name = 'frost_days'
     
-    A_ICE = [6.11123516, 0.503109514, 0.188369801E-1, 0.420547422E-3,
-      0.614396778E-5, 0.602780717E-7, 0.387940929E-9, 0.149436277E-11,       
-      0.262655803E-14]
+    tempC = ds.TSA - 273.15
     
-    mask_water = (tempC >= 0.0) & (tempC <= 100.0)
-    mask_ice = (tempC >= -75.0) & (tempC < 0.0)
+    # calculate biotemperature, sea-level temperature, and MAT
+    biotemperature = calculate_biotemperature(tempC)
+    sealevel_temp = calculate_sealevel_biotemp(tempC, elevation)
+    mean_annual_temp = calculate_annual_mean(tempC).to_dataset(name='tempC')
     
-    esat = xr.full_like(tempC, np.nan)
+    # calculate annual precipitation
+    precipitation = calculate_annual_precip(ds.RAIN, ds.SNOW)
+       
+    pet = calculate_penman_monteith_pet(ds.U10, tempC, ds.RH2M, ds.FLDS, ds.FIRE,
+                                           ds.FSDS, ds.FSR, ds.PBOT, ds.PCO2, co2_fert=True)
+    pet_annual = calculate_annual_sum(pet)
+    pet_annual.name = 'PET'   
     
-    esat = esat.where(~mask_water, poly_eval(tempC, A_WATER))
-    esat = esat.where(~mask_ice, poly_eval(tempC, A_ICE))
+    # Aridity index
+    pet_ratio = pet_annual/precipitation
+    pet_ratio.name = 'pet_ratio'
+
+    elevation.name = 'elevation'
     
-    return esat
-
-def calculate_vapor_pressure(RH: xr.DataArray, sat_vapor_pressure: xr.DataArray) -> xr.DataArray:
-    """Calculate vapor pressure [Pa]
-
-    Args:
-        RH (xr.DataArray): relative humidity [%]
-        sat_vapor_pressure (xr.DataArray): saturation vapor pressure [Pa]
-
-    Returns:
-        xr.DataArray: vapor pressure [Pa]
-    """
-    return (RH/100)*sat_vapor_pressure
-
-def calculate_net_radiation(flds: xr.DataArray, fire: xr.DataArray, fsds: xr.DataArray, 
-                            fsr: xr.DataArray) -> xr.DataArray:
-    """Calculates net radiation
-
-    Args:
-        flds (xr.DataArray): downward longwave radiation [W/m2]
-        fire (xr.DataArray): upward longwave radiation [W/m2]
-        fsds (xr.DataArray): downward shortwave radiation [W/m2]
-        fsr (xr.DataArray): upward shortwave radiation[ W/m2]
-
-    Returns:
-        xr.DataArray: net radiation [W/m2]
-    """
-    return flds - fire + fsds - fsr
-
-def poly_eval(tempC: xr.DataArray, coeffs: list[float]) -> xr.DataArray:
-    """Helper function for calculating saturation vapor pressure
-
-    Args:
-        tempC (xr.DataArray): input temperature [degC]
-        coeffs (list[float]): coefficients
-
-    Returns:
-        xr.DataArray: saturation vapor pressure [Pa]
-    """
+    out_dat = xr.merge([biotemperature, sealevel_temp, pet_ratio, pet_annual,
+                     precipitation, mean_annual_temp, elevation])
     
-    esat = 100*(coeffs[0] + tempC*(coeffs[1] + tempC*(coeffs[2] +                
-        tempC*(coeffs[3] + tempC*(coeffs[4] + tempC*(coeffs[5] + tempC*(coeffs[6] +   
-        tempC*(coeffs[7] + tempC*coeffs[8]))))))))
-    
-    return esat
+    return out_dat
 
-def calculate_annual_mean(
-    data_array: xr.DataArray, conversion_factor: float=None) -> xr.DataArray:
-    """Calculates annual mean of an input DataArray, applies a conversion factor if supplied
 
-    Args:
-        da (xr.DataArray): input DataArray
-        conversion_factor (float): Conversion factor.
-
-    Returns:
-        xr.DataArray: output DataArray
-    Raises:
-        ValueError: Input must have a 'time' dimension.
-    """
-    if "time" not in data_array.dims:
-        raise ValueError("Input must have a 'time' dimension.")
-
-    if conversion_factor is not None:
-        data_array = data_array*conversion_factor
-        
-    months = data_array["time.daysinmonth"]
-        
-    annual_mean = (months * data_array).groupby("time.year").sum()
-
-    return annual_mean / 365.0
-
-def calculate_annual_sum(
-    data_array: xr.DataArray, conversion_factor: float=None) -> xr.DataArray:
-    """Calculates annual mean of an input DataArray, applies a conversion factor if supplied
-
-    Args:
-        da (xr.DataArray): input DataArray
-        conversion_factor (float): Conversion factor.
-
-    Returns:
-        xr.DataArray: output DataArray
-    Raises:
-        ValueError: Input must have a 'time' dimension.
-    """
-    if "time" not in data_array.dims:
-        raise ValueError("Input must have a 'time' dimension.")
-
-    if conversion_factor is not None:
-        data_array = data_array*conversion_factor
-        
-    months = data_array["time.daysinmonth"]
-    
-    return (months * data_array).groupby("time.year").sum()
-
-def calculate_area_means(ds: xr.DataArray, variables: list[str]) -> xr.DataArray:
-    """Calculates area-weighted global means of an input list of variables
-
-    Args:
-        ds (xr.DataArray): input dataset
-        variables (list[str]): list of variables
-
-    Returns:
-        xr.DataArray: output dataset
-    """
-    
-    ds_out = xr.Dataset()
-    for variable in variables:
-        ds_out[f"{variable}_mean"] = area_mean(ds[variable], ds.land_area)
-        
-    return ds_out
-
-def area_mean(da: xr.DataArray, land_area: xr.DataArray, conversion_factor: float=None) -> xr.DataArray:
-    """Calculates a global area-weighted mean of a global dataset
+def get_rolling_data(da: xr.DataArray, rolling_time: int, start_year: int,
+                     end_year: int) -> xr.DataArray:
+    """Calculate rolling climate for an input data array and interval
 
     Args:
         da (xr.DataArray): input data array
-        land_area (xr.DataArray): land area data array
-        conversion_factor (Optional, float): conversion factor, defaults to None
+        rolling_time (int): rolling time interval
+        start_year (int): start year
+        end_year (int): end year
 
     Returns:
         xr.DataArray: output data array
     """
 
-    # update conversion factor if need be
-    land_area = land_area.where(~np.isnan(da))
-    if conversion_factor is None:
-        conversion_factor = 1 / land_area.sum(dim=["lat", "lon"]).values
+    new_start = int(start_year + rolling_time/2)
+    new_end = int(end_year - rolling_time/2 + 1)
+    
+    da_rolling = da.rolling(year=rolling_time, center=True).mean().compute()
+    da_rolling = da_rolling.sel(year=slice(new_start, new_end))
+    
+    return da_rolling
 
-    # weight by landarea
-    area_weighted = land_area * da
-
-    # calculate area mean
-    weighted_mean = conversion_factor * area_weighted.sum(dim=["lat", "lon"])
-
-    return weighted_mean
 
 def calculate_rolling_averages(clim_dat: xr.Dataset, rolling_time: int, start_year: int,
                                end_year: int, out_dir: str, ssp: str):
@@ -445,41 +454,6 @@ def calculate_rolling_averages(clim_dat: xr.Dataset, rolling_time: int, start_ye
         except Exception:
             pass
 
-def get_rolling_data(da: xr.DataArray, rolling_time: int, start_year: int,
-                     end_year: int) -> xr.DataArray:
-    """Calculate rolling climate for an input data array and interval
-
-    Args:
-        da (xr.DataArray): input data array
-        rolling_time (int): rolling time interval
-        start_year (int): start year
-        end_year (int): end year
-
-    Returns:
-        xr.DataArray: output data array
-    """
-
-    new_start = int(start_year + rolling_time/2)
-    new_end = int(end_year - rolling_time/2 + 1)
-    
-    da_rolling = da.rolling(year=rolling_time, center=True).mean().compute()
-    da_rolling = da_rolling.sel(year=slice(new_start, new_end))
-    
-    return da_rolling
-
-def get_frost_free(frost_days: xr.DataArray, 
-                   frost_days_thresh: float=0.5) -> xr.DataArray:
-    """Calculates a frost-free mask from input frost days and a threshold
-
-    Args:
-        frost_days (xr.DataArray): input frost days
-        frost_days_thresh (float, optional): Frost day threshold. Defaults to 0.5.
-
-    Returns:
-        xr.DataArray: output mask
-    """
-
-    return frost_days < frost_days_thresh
 
 def bin_all_temperature_data(rolling_dir: str, biozone_dir: str, latzone_dir: str,
                              ssp: str):
@@ -506,7 +480,8 @@ def bin_all_temperature_data(rolling_dir: str, biozone_dir: str, latzone_dir: st
         
         biozones.to_netcdf(os.path.join(biozone_dir, f'biozones_rolling_{ens}_{ssp}.nc'))
         latzones.to_netcdf(os.path.join(latzone_dir, f'latzones_rolling_{ens}_{ssp}.nc'))
-        
+
+
 def bin_average_temperature_data(rolling_dir: str, biozone_dir: str, latzone_dir: str,
                              ssp: str):
     """Bin up temperature data across an ensemble for use in Holdridge Life Zone classification
@@ -536,6 +511,7 @@ def bin_average_temperature_data(rolling_dir: str, biozone_dir: str, latzone_dir
     latzones_av.to_netcdf(os.path.join(latzone_dir,
                                    f'latzones_rolling_average_{ssp}.nc'))
 
+
 def bin_temperature_data(biotemperature: xr.DataArray, sealevel_temperature: xr.DataArray, 
                          frost_free: xr.DataArray) -> tuple[xr.DataArray, xr.DataArray]:
     """_summBin up temperature data for an ensemble member for use in Holdridge Life Zone classification
@@ -554,6 +530,7 @@ def bin_temperature_data(biotemperature: xr.DataArray, sealevel_temperature: xr.
     #biozones_correct = correct_biozones(biozones, latzones)
 
     return biozones, latzones
+
 
 def bin_biotemperature(biotemp_annual: xr.DataArray, frost_free: xr.DataArray) -> xr.Dataset:
     """Bin up biotemperature
@@ -584,6 +561,7 @@ def bin_biotemperature(biotemp_annual: xr.DataArray, frost_free: xr.DataArray) -
     
     return xr.merge([biotemp_zone, zones_int])
 
+
 def bin_sealeveltemp(sealevel_temp: xr.DataArray, frost_free: xr.DataArray) -> xr.DataArray:
     """Bin up sea-level temperature 
 
@@ -597,7 +575,7 @@ def bin_sealeveltemp(sealevel_temp: xr.DataArray, frost_free: xr.DataArray) -> x
     temp_labels = ['polar', 'subpolar', 'boreal', 'cool temperate', 'subtropical', 'tropical']
     
     seatemp_loaded = sealevel_temp.load()
-    seatemp_zone = bin_values(seatemp_loaded, _TEMP_LIMITS_LAT, temp_labels)
+    seatemp_zone = bin_values(seatemp_loaded, _TEMP_LIMITS, temp_labels)
 
     seatemp_zone = xr.where(
         (seatemp_zone == "subtropical") & (~frost_free),
@@ -619,6 +597,7 @@ def bin_sealeveltemp(sealevel_temp: xr.DataArray, frost_free: xr.DataArray) -> x
 
     return xr.merge([seatemp_zone, zones_int])
 
+
 def bin_precip(precipitation: xr.DataArray) -> xr.Dataset:
     """Bin up precipitation
 
@@ -628,7 +607,7 @@ def bin_precip(precipitation: xr.DataArray) -> xr.Dataset:
     Returns:
         xr.Dataset: precipitation bins
     """
-    precip_bins = [125, 250, 500, 1000, 2000, 4000, 8000]
+    precip_bins = [125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0]
     precip_labels = ['superarid', 'perarid', 'arid', 'semiarid', 'subhumid', 'humid',
                      'perhumid', 'superhumid']
 
@@ -641,6 +620,7 @@ def bin_precip(precipitation: xr.DataArray) -> xr.Dataset:
     zones_int = map_to_int(precip_zone.load(), precip_labels).to_dataset(name='precip_zone_int')
 
     return xr.merge([precip_zone, zones_int])
+
 
 def bin_aridity(pet_ratio: xr.DataArray) -> xr.Dataset:
     """Bin up aridity index
@@ -665,6 +645,7 @@ def bin_aridity(pet_ratio: xr.DataArray) -> xr.Dataset:
 
     return xr.merge([pet_zone, zones_int])
 
+
 def correct_biozones(biozones: xr.DataArray, latzones: xr.DataArray) -> xr.DataArray:
     """Correct biotemperature zonation depending on latitudinal zonation.
        If the latitude zone is equal to the biotemperature zone, the biotemperature
@@ -683,6 +664,7 @@ def correct_biozones(biozones: xr.DataArray, latzones: xr.DataArray) -> xr.DataA
     biozones['altitude_zone_int'] = xr.where(same_zone, 6, biozones.altitude_zone_int)
     
     return biozones
+
 
 def bin_values(da: xr.DataArray, bin_levels: list[float], bin_names: list[str]) -> xr.DataArray:
     """Bin up values in an input data array according to input arrays
@@ -709,6 +691,7 @@ def bin_values(da: xr.DataArray, bin_levels: list[float], bin_names: list[str]) 
     
     return zones
 
+
 def map_to_int(da: xr.DataArray, labels: list[str]) -> xr.DataArray:
     """Maps a string data array to an integer based on ordered input list
 
@@ -731,9 +714,6 @@ def map_to_int(da: xr.DataArray, labels: list[str]) -> xr.DataArray:
     
     return zones
 
-def map_zone(val, mapping):
-    # If val in mapping, return mapped value, else keep original
-    return mapping.get(val, val)
 
 def classify_average_hlz(rolling_dir: str, holdridge_dat: pd.DataFrame,
                          supertropical_dat: pd.DataFrame,
@@ -778,7 +758,8 @@ def classify_average_hlz(rolling_dir: str, holdridge_dat: pd.DataFrame,
     hlz_ds = get_hlz_classification(clim_dat, holdridge_dat, supertropical_dat,
                                     holdridge_zones, pet_type=pet_type)
     hlz_ds.to_netcdf(os.path.join(out_dir, f'hlz_average_{ssp}.nc'))
-    
+
+
 def classify_all_hlz(rolling_dir: str, holdridge_dat: pd.DataFrame,
                      supertropical_dat: pd.DataFrame,
                      holdridge_zones: list[str], latzone_dir: str, biozone_dir: str,
@@ -839,7 +820,8 @@ def classify_all_hlz(rolling_dir: str, holdridge_dat: pd.DataFrame,
         hlz_ds = get_hlz_classification(clim_dat, holdridge_dat, supertropical_dat, 
                                         holdridge_zones, pet_type=pet_type)
         hlz_ds.to_netcdf(os.path.join(out_dir, f'hlz_{ens}_{ssp}.nc'))
-        
+
+
 def get_hlz_classification(clim_dat: xr.Dataset, holdridge_dat: pd.DataFrame,
                            supertropical_dat: pd.DataFrame,
                             holdridge_zones: list[str],
@@ -878,6 +860,7 @@ def get_hlz_classification(clim_dat: xr.Dataset, holdridge_dat: pd.DataFrame,
         raise ValueError("Error: -1 found in data array!")
 
     return hlz_ds
+
 
 def classify_holdridge_hexagons(dat: xr.Dataset, holdridge_dat: pd.DataFrame,
                                 supertropical_dat: pd.DataFrame,
@@ -964,6 +947,7 @@ def classify_holdridge_hexagons(dat: xr.Dataset, holdridge_dat: pd.DataFrame,
 
     return holdridge_zone_da
 
+
 def euclidean_distance(pet_1: np.array, pet_2: np.array, biotemp_1: np.array,
                        biotemp_2: np.array, precip_1: np.array, precip_2: np.array) -> np.array:
     """Get the Euclidean distance of an input set of arrays
@@ -989,6 +973,7 @@ def euclidean_distance(pet_1: np.array, pet_2: np.array, biotemp_1: np.array,
     
     return np.sqrt(pet_dist + temp_dist + precip_dist)
 
+
 def get_squared_diff(da1: np.array, da2: np.array, lognorm: bool=False) -> np.array:
     """Get squared difference between two input arrays
 
@@ -1006,7 +991,8 @@ def get_squared_diff(da1: np.array, da2: np.array, lognorm: bool=False) -> np.ar
         return (np.log2(da1) - np.log2(da2)) ** 2
     else:
         return (da1 - da2) ** 2
-    
+
+
 def read_hlz_data(hlz_dir: str, ssp: str, average: bool=False) -> xr.Dataset:
     """Read in HLZ classification data
 
@@ -1042,7 +1028,8 @@ def read_hlz_data(hlz_dir: str, ssp: str, average: bool=False) -> xr.Dataset:
     ds = fix_premontane(ds)
 
     return fix_altitude(ds)
-    
+
+
 def preprocess(data_set: xr.Dataset, data_vars: list[str]) -> xr.Dataset:
     """Preprocesses an xarray Dataset by subsetting to specific variables - to be used on read-in
 
@@ -1054,6 +1041,7 @@ def preprocess(data_set: xr.Dataset, data_vars: list[str]) -> xr.Dataset:
     """
 
     return data_set[data_vars]
+
 
 def fix_premontane(hlz_ds: xr.Dataset) -> xr.Dataset:
     """Removes any 'premontane' indices from HLZ dataset classification
@@ -1081,6 +1069,7 @@ def fix_premontane(hlz_ds: xr.Dataset) -> xr.Dataset:
 
     return hlz_ds
 
+
 def fix_altitude(hlz_ds: xr.Dataset) -> xr.Dataset:
     """Updates all altitude zones to be the latitude zone - for consistency
 
@@ -1094,7 +1083,8 @@ def fix_altitude(hlz_ds: xr.Dataset) -> xr.Dataset:
         hlz_ds['holdridge_int'] = xr.where(hlz_ds.holdridge_int == key, _LAT_ALT_DICT[key],
                                         hlz_ds.holdridge_int)
     return hlz_ds
-        
+
+
 def collapse_hlz_zones(hlz_ds: xr.Dataset, holdridge_zones: pd.DataFrame) -> xr.Dataset:
     """Collapse Holdridge Life Zones across an ensemble from 68 to 14
 
@@ -1114,6 +1104,7 @@ def collapse_hlz_zones(hlz_ds: xr.Dataset, holdridge_zones: pd.DataFrame) -> xr.
     collapsed_ds = xr.concat(collapsed_das, dim='year')
 
     return collapsed_ds
+
 
 def get_collapsed_zones(hlz_ds: xr.Dataset, holdridge_zones: pd.DataFrame) -> xr.DataArray:
     """Collapse Holdridge Life Zones across an ensemble but for one year from 68 to 14
@@ -1138,6 +1129,7 @@ def get_collapsed_zones(hlz_ds: xr.Dataset, holdridge_zones: pd.DataFrame) -> xr
     collapsed_zones_da = collapsed_zones_da.where(hlz_ds.landfrac > 0)
 
     return collapsed_zones_da
+
 
 def get_average_slopes_pvals(data_dir: str, ssp: str, out_dir: str, tstart: int=2000,
                          tend: int=2100):
