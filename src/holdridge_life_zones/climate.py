@@ -2,6 +2,9 @@
 
 import xarray as xr
 import numpy as np
+import holdridge_life_zones.utils as utils
+
+_TEMP_LIMITS = [0.375, 3, 6, 12, 24]
 
 def get_frost_days(tempC: xr.DataArray, frequency: str='hourly') -> xr.DataArray:
     """Calculates annual frost days
@@ -15,7 +18,7 @@ def get_frost_days(tempC: xr.DataArray, frequency: str='hourly') -> xr.DataArray
     """
     # if frequency is hourly, get daily minimum temperature
     if frequency == 'hourly':
-        tmin = tempC.resample(time="1D").min()
+        tmin = tempC.resample(time='1D').min()
     else:
         tmin = tempC
     
@@ -261,23 +264,25 @@ def calculate_net_radiation(flds: xr.DataArray, fire: xr.DataArray, fsds: xr.Dat
 
 
 def calculate_penman_monteith_pet(wind_10m: xr.DataArray, tempC: xr.DataArray,
-                                  rh: xr.DataArray, flds: xr.DataArray, 
-                                  fire: xr.DataArray, fsds: xr.DataArray,
-                                  fsr: xr.DataArray, pbot: xr.DataArray,
-                                  pco2: xr.DataArray, co2_fert: bool=True,
+                                  rh: xr.DataArray, g: xr.DataArray,
+                                  flds: xr.DataArray, fire: xr.DataArray,
+                                  fsds: xr.DataArray, fsr: xr.DataArray, 
+                                  pbot: xr.DataArray, pco2: xr.DataArray, 
+                                  co2_fert: bool=True,
                                   rs_slope: float=0.05) -> xr.DataArray:
-    """Calculates PET based on the FAO Penman-Monteith method
+    """Calculates PET based on the FAO-56 Penman-Monteith method
 
     Args:
         wind_10m (xr.DataArray): 10-m wind speed [m/s]
         tempC (xr.DataArray): air temperature [degrees C]
         rh (xr.DataArray): relative humidity [%]
+        g (xr.DataArray): ground heat flux [W/m2]
         flds (xr.DataArray): downward longwave radiation [W/m2]
         fire (xr.DataArray): upward longwave radiation [W/m2]
         fsds (xr.DataArray): downward shortwave radiation [W/m2]
         fsr (xr.DataArray): upward shortwave radiation [W/m2]
-        pbot (xr.DataArray): 
-        pco2 (xr.DataArray): 
+        pbot (xr.DataArray): atmospheric pressure [Pa]
+        pco2 (xr.DataArray): atmospheric partial pressure of CO2 [Pa]
         co2_fert (bool, optional): whether to adjust PET for CO2 fertilization. 
                                 Defaults to True
         pco2 (float, optional): slope of stomatal resistance to CO2 concentration. 
@@ -308,19 +313,24 @@ def calculate_penman_monteith_pet(wind_10m: xr.DataArray, tempC: xr.DataArray,
     # net radiation [W/m2]
     rn = calculate_net_radiation(flds, fire, fsds, fsr)*86400/1e6 # convert to MJ/m2/day
     
+    # ground heat flux
+    g_mjm2 = g*86400/1e6 # convert to MJ/m2/day
+    
     delta = (4098 * (esat_kpa)) / ((tempC + 237.3)**2)
     
-    numerator = (0.408 * delta * (rn - 0.0)) + (GAMMA * (900 / (tempC + 273.15)) * u2 * vpd)
+    numerator = (0.408 * delta * (rn - g_mjm2)) + (GAMMA * (900 / (tempC + 273.15)) * u2 * vpd)
     if co2_fert:
-        co2 = (pco2/pbot)*1E6
+        co2 = (pco2/pbot)*1E6 # [ppm CO2]
         denominator = delta + GAMMA * (1 + u2*(0.34 + (rs_slope/208)*(co2 - 300)))
     else:
         denominator = delta + GAMMA * (1 + 0.34 * u2)
     
     return numerator / denominator
 
+
 def get_holdridge_climate(ds: xr.Dataset, ds_hourly: xr.Dataset, 
-                          elevation: xr.DataArray) -> xr.Dataset:
+                          elevation: xr.DataArray, frost_temp_var: str='TSA',
+                          frost_frequency: str='hourly') -> xr.Dataset:
     """Process LENS datasets to calculate annual values needed to calculate Holdridge Life
     Zones
 
@@ -340,8 +350,8 @@ def get_holdridge_climate(ds: xr.Dataset, ds_hourly: xr.Dataset,
     """
     
     # calculate frost days
-    frost_temp = ds_hourly['TSA'] - 273.15
-    frost_days = get_frost_days(frost_temp, frequency='hourly')
+    frost_temp = ds_hourly[frost_temp_var] - 273.15
+    frost_days = get_frost_days(frost_temp, frequency=frost_frequency)
     frost_days.name = 'frost_days'
     
     tempC = ds.TSA - 273.15
@@ -353,9 +363,11 @@ def get_holdridge_climate(ds: xr.Dataset, ds_hourly: xr.Dataset,
     
     # calculate annual precipitation
     precipitation = calculate_annual_precip(ds.RAIN, ds.SNOW)
-       
-    pet = calculate_penman_monteith_pet(ds.U10, tempC, ds.RH2M, ds.FLDS, ds.FIRE,
-                                           ds.FSDS, ds.FSR, ds.PBOT, ds.PCO2, co2_fert=True)
+    
+    # calculate PET
+    pet = calculate_penman_monteith_pet(ds.U10, tempC, ds.RH2M, ds.FGR, ds.FLDS, ds.FIRE,
+                                           ds.FSDS, ds.FSR, ds.PBOT, ds.PCO2,
+                                           co2_fert=True)
     pet_annual = calculate_annual_sum(pet)
     pet_annual.name = 'PET'   
     
@@ -370,3 +382,135 @@ def get_holdridge_climate(ds: xr.Dataset, ds_hourly: xr.Dataset,
     
     return out_dat
 
+
+def get_rolling_data(da: xr.DataArray, rolling_time: int, start_year: int,
+                     end_year: int) -> xr.DataArray:
+    """Calculate rolling climate for an input data array and interval
+
+    Args:
+        da (xr.DataArray): input data array
+        rolling_time (int): rolling time interval
+        start_year (int): start year
+        end_year (int): end year
+
+    Returns:
+        xr.DataArray: output data array
+    """
+
+    new_start = int(start_year + rolling_time/2)
+    new_end = int(end_year - rolling_time/2 + 1)
+    
+    da_rolling = da.rolling(year=rolling_time, center=True).mean().compute()
+    da_rolling = da_rolling.sel(year=slice(new_start, new_end))
+    
+    return da_rolling
+
+def bin_values(da: xr.DataArray, bin_levels: list[float], bin_names: list[str]) -> xr.DataArray:
+    """Bin up values in an input data array according to input arrays
+
+    Args:
+        da (xr.DataArray): input data array
+        bin_levels (list[int]): bin thresholds
+        bin_names (list[str]): bin names
+
+    Returns:
+        xr.DataArray: output binned array
+    """
+    
+    da_classified = xr.apply_ufunc(np.digitize, da, bin_levels)
+    labels = np.array(bin_names)
+    
+    zones = xr.apply_ufunc(
+        lambda i: labels[i],
+        da_classified,
+        vectorize=True,
+        dask="parallelized",
+        output_dtypes=[str]
+    )
+    
+    return zones
+
+
+def bin_altitude(biotemp_annual: xr.DataArray, frost_free: xr.DataArray) -> xr.Dataset:
+    """Bin up biotemperature by altitudinal bins
+
+    Args:
+        biotemp_annual (xr.DataArray): biotemperature [degrees C]
+        frost_free (xr.DataArray): frost-free area [0/1]
+
+    Returns:
+        xr.Dataset: altitude bins
+    """
+
+    bio_labels = ['polar', 'subpolar', 'boreal', 'cool temperate', 'subtropical', 'tropical']
+    biotemp_zone = bin_values(biotemp_annual.load(), _TEMP_LIMITS, bio_labels)
+    
+    biotemp_zone = xr.where(
+        (biotemp_zone == "subtropical") & (~frost_free),
+        "warm temperate", biotemp_zone)
+    
+    biotemp_zone = xr.where(
+        (biotemp_zone == "tropical") & (~frost_free),
+        "warm temperate", biotemp_zone)
+    
+    bio_labels_final = ['polar', 'subpolar', 'boreal', 'cool temperate', 'warm temperate',
+                         'subtropical', 'tropical']
+    biotemp_zone.name = 'altitude_zone'
+    zones_int = utils.map_to_int(biotemp_zone.load(), bio_labels_final).to_dataset(name='altitude_zone_int')
+    
+    return xr.merge([biotemp_zone, zones_int])
+
+
+def bin_latitude(biotemp_annual: xr.DataArray, frost_free: xr.DataArray) -> xr.DataArray:
+    """Bin up biotemperature by latitudinal bins
+
+    Args:
+        biotemp_annual (xr.DataArray): biotemperature [degrees C]
+        frost_free (xr.DataArray): frost-free area [0/1]
+
+    Returns:
+        xr.DataArray: latitude bins
+    """
+    temp_labels = ['polar', 'subpolar', 'boreal', 'cool temperate', 'subtropical', 'tropical']
+    
+    biotemp_loaded = biotemp_annual.load()
+    temp_zone = bin_values(biotemp_loaded, _TEMP_LIMITS, temp_labels)
+
+    temp_zone = xr.where(
+        (temp_zone == "subtropical") & (~frost_free),
+        "warm temperate",
+        temp_zone)
+    
+    temp_zone = xr.where(
+        (temp_zone == "tropical") & (~frost_free),
+        "warm temperate",
+        temp_zone)
+    
+    temp_zone.name = 'latitude_zone'
+
+    temp_labels_final = ['polar', 'subpolar', 'boreal', 'cool temperate', 'warm temperate',
+                         'subtropical', 'tropical']
+    
+    # map zone names to integers
+    zones_int = utils.map_to_int(temp_zone.load(), temp_labels_final).to_dataset(name='latitude_zone_int')
+
+    return xr.merge([temp_zone, zones_int])
+
+
+def correct_biozones(altzones: xr.DataArray, latzones: xr.DataArray) -> xr.DataArray:
+    """Correct biotemperature zonation depending on latitudinal zonation.
+       If the latitude zone is equal to the biotemperature zone, the biotemperature
+       zone is set to "basal"
+    
+    Args:
+        altzones (xr.DataArray): input altitunial zonation
+        latzones (xr.DataArray): input latitudinal zonation
+
+    Returns:
+        xr.DataArray: corrected biotemperature zonation
+    """
+    same_zone = altzones.altitude_zone_int == latzones.latitude_zone_int
+    altzones['altitude_zone'] = xr.where(same_zone, 'basal', altzones.altitude_zone)
+    altzones['altitude_zone_int'] = xr.where(same_zone, 6, altzones.altitude_zone_int)
+    
+    return altzones

@@ -2,6 +2,7 @@
 
 import os
 import glob
+import functools
 import xarray as xr
 import numpy as np
 import xesmf as xe
@@ -289,7 +290,8 @@ def get_lens2_data(
                     concat_dim="time",
                     parallel=True,
                     chunks={"time": time_chunk},
-                    coords="minimal",
+                    preprocess=functools.partial(preprocess, data_vars=[field]),
+                    decode_times=True
                 )
             )
         ds_field = xr.concat(data_sets, dim="ensemble")

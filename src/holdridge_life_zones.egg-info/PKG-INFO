@@ -1,7 +1,0 @@
-Metadata-Version: 2.4
-Name: holdridge_life_zones
-Version: 0.1.0
-Summary: Tools for Holdridge Life Zones + CESM LENS2 processing
-Author: Adrianna Foster
-Requires-Python: >=3.9
-Description-Content-Type: text/markdown

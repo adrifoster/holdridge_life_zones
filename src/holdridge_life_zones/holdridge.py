@@ -1,986 +1,21 @@
-import xarray as xr
 import os
-import functools
+import xarray as xr
 import numpy as np
-import dask
+import pandas as pd
 from scipy.stats import linregress
 from collections import Counter
-import pandas as pd
 from scipy.spatial import cKDTree
-import gc
+import holdridge_life_zones.utils as utils
 
-_TEMP_LIMITS = [0.375, 3, 6, 12, 24]
 
-
-def get_frost_days(tempC: xr.DataArray, frequency: str='hourly') -> xr.DataArray:
-    """Calculates annual frost days
-
-    Args:
-        tempC (xr.DataArray): temperature data array [degrees C]
-        frequency (str, optional): time frequency of tempC array. Defaults to 'hourly'.
-
-    Returns:
-        xr.DataArray: annual frost days
-    """
-    # if frequency is hourly, get daily minimum temperature
-    if frequency == 'hourly':
-        tmin = tempC.resample(time="1D").min()
-    else:
-        tmin = tempC
-    
-    # create mask of below zero and sum to get annual frost days
-    below_zero = (tmin < 0.0)*1.0
-    return below_zero.groupby('time.year').sum()
-
-
-def get_frost_free(frost_days: xr.DataArray, 
-                   frost_days_thresh: float=0.5) -> xr.DataArray:
-    """Calculates a frost-free mask from input frost days and a threshold
-
-    Args:
-        frost_days (xr.DataArray): input frost days
-        frost_days_thresh (float, optional): Frost day threshold. Defaults to 0.5.
-
-    Returns:
-        xr.DataArray: output mask
-    """
-
-    return frost_days < frost_days_thresh
-
-
-def calculate_annual_mean(
-    data_array: xr.DataArray, conversion_factor: float | None=None) -> xr.DataArray:
-    """Calculates annual mean of an input DataArray, applies a conversion factor if supplied
-
-    Args:
-        da (xr.DataArray): input DataArray
-        conversion_factor (float | None, optional): Conversion factor. Defaults to None.
-
-    Returns:
-        xr.DataArray: output DataArray
-    Raises:
-        ValueError: Input must have a 'time' dimension.
-    """
-    if "time" not in data_array.dims:
-        raise ValueError("Input must have a 'time' dimension.")
-
-    if conversion_factor is not None:
-        data_array = data_array*conversion_factor
-        
-    months = data_array["time.daysinmonth"]
-        
-    annual_mean = (months * data_array).groupby("time.year").sum()
-
-    return annual_mean / 365.0
-
-
-def calculate_annual_sum(
-    data_array: xr.DataArray, conversion_factor: float | None=None) -> xr.DataArray:
-    """Calculates annual mean of an input DataArray, applies a conversion factor if supplied
-
-    Args:
-        da (xr.DataArray): input DataArray
-        conversion_factor (float | None, optional): Conversion factor. Defaults to None.
-
-    Returns:
-        xr.DataArray: output DataArray
-    Raises:
-        ValueError: Input must have a 'time' dimension.
-    """
-    if "time" not in data_array.dims:
-        raise ValueError("Input must have a 'time' dimension.")
-
-    if conversion_factor is not None:
-        data_array = data_array*conversion_factor
-        
-    months = data_array["time.daysinmonth"]
-    
-    return (months * data_array).groupby("time.year").sum()
-
-
-def area_mean(da: xr.DataArray, land_area: xr.DataArray,
-              conversion_factor: float | None=None) -> xr.DataArray:
-    """Calculates a global area-weighted mean of a global dataset
-
-    Args:
-        da (xr.DataArray): input data array
-        land_area (xr.DataArray): land area data array
-        conversion_factor (Optional, float): conversion factor, defaults to None
-
-    Returns:
-        xr.DataArray: output data array
-    """
-
-    # update conversion factor if need be
-    land_area = land_area.where(~np.isnan(da))
-    if conversion_factor is None:
-        conversion_factor = 1 / land_area.sum(dim=["lat", "lon"]).values
-
-    # weight by landarea
-    area_weighted = land_area * da
-
-    # calculate area mean
-    weighted_mean = conversion_factor * area_weighted.sum(dim=["lat", "lon"])
-
-    return weighted_mean
-
-
-def calculate_biotemperature(temp_C: xr.DataArray) -> xr.DataArray:
-    """Calculates biotemperature from input temperature
-
-    Args:
-        temp_C (xr.DataArray): temperature [degrees C]
-
-    Returns:
-        xr.DataArray: biotemperature [degrees C]
-    """
-    
-    # clip temperatures between 0 and 30 °C
-    temp_bio = xr.where(temp_C >= 30.0, 30.0, temp_C)
-    temp_bio = xr.where(temp_bio <= 0.0, 0.0, temp_bio)
-    
-    # annual mean biotemperature
-    biotemperature = calculate_annual_mean(temp_bio)
-    biotemperature.name = "biotemperature"
-    biotemperature.attrs["units"] = "°C"
-    
-    return biotemperature
-
-
-def calculate_sealevel_biotemp(temp_C: xr.DataArray, 
-                             elevation: xr.DataArray) -> xr.DataArray:
-    
-    """Caclulates sea-level biotemperature
-
-    Args:
-        biotemperature (xr.DataArray): temperature [degrees C]
-        elevation (xr.DataArray): elevation [m]
-
-    Returns:
-        xr.DataArray: sea-level biotemperature [degrees C]
-    """
-    
-    # calculate sealevel temperature based on input elevation and a mean lapse rate
-    sealevel_temp = temp_C + 6.0*(elevation/1000.0)
-    
-    # calculate biotemperature from sealevel temperature
-    mean_sealevel_temp = calculate_biotemperature(sealevel_temp)
-    mean_sealevel_temp.name = "sealevel_temp"
-    mean_sealevel_temp.attrs["units"] = "°C"
-    
-    return mean_sealevel_temp
-
-
-def calculate_annual_precip(rain_kg_m2_s: xr.DataArray,
-                            snow_kg_m2_s: xr.DataArray) -> xr.DataArray:
-    """Calculates annual precipitation in mm/yr
-
-    Args:
-        rain_kg_m2_s (xr.DataArray): rain [kg/m2/s]
-        snow_kg_m2_s (xr.DataArray): snow [kg/m2/s]
-
-    Returns:
-        xr.DataArray: precipitation [mm/yr]
-    """
-    
-    conversion_factor = 24 * 60 * 60 
-    rain = calculate_annual_sum(rain_kg_m2_s, conversion_factor)  # mm/yr
-    snow = calculate_annual_sum(snow_kg_m2_s, conversion_factor) # mm/yr
-    precip = rain + snow
-    precip.name = "precipitation"
-    precip.attrs["units"] = "mm/year"
-    return precip
-
-
-def poly_eval(tempC: xr.DataArray, coeffs: list[float]) -> xr.DataArray:
-    """Helper function for calculating saturation vapor pressure
-
-    Args:
-        tempC (xr.DataArray): input temperature [degC]
-        coeffs (list[float]): coefficients
-
-    Returns:
-        xr.DataArray: saturation vapor pressure [Pa]
-    """
-    
-    esat = 100*(coeffs[0] + tempC*(coeffs[1] + tempC*(coeffs[2] +                
-        tempC*(coeffs[3] + tempC*(coeffs[4] + tempC*(coeffs[5] + tempC*(coeffs[6] +   
-        tempC*(coeffs[7] + tempC*coeffs[8]))))))))
-    
-    return esat
-
-
-def calculate_sat_vapor_press(tempC: xr.DataArray) -> xr.DataArray:
-    """Calculate saturation vapor pressure [Pa] from input temperature [degC]
-
-    Args:
-        tempC (xr.DataArray): input temperature [degC]
-
-    Returns:
-        xr.DataArray: saturation vapor pressure [Pa]
-    """
-    
-    # constants
-    A_WATER = [6.11213476, 0.444007856, 0.143064234E-1, 0.264461437E-3,             
-      0.305903558E-5, 0.196237241E-7, 0.892344772E-10, -0.373208410E-12,     
-      0.209339997E-15]
-    
-    A_ICE = [6.11123516, 0.503109514, 0.188369801E-1, 0.420547422E-3,
-      0.614396778E-5, 0.602780717E-7, 0.387940929E-9, 0.149436277E-11,       
-      0.262655803E-14]
-    
-    mask_water = (tempC >= 0.0) & (tempC <= 100.0)
-    mask_ice = (tempC >= -75.0) & (tempC < 0.0)
-    
-    esat = xr.full_like(tempC, np.nan)
-    
-    esat = esat.where(~mask_water, poly_eval(tempC, A_WATER))
-    esat = esat.where(~mask_ice, poly_eval(tempC, A_ICE))
-    
-    return esat
-
-
-def calculate_vapor_pressure(RH: xr.DataArray, sat_vapor_pressure: xr.DataArray) -> xr.DataArray:
-    """Calculate vapor pressure [Pa]
-
-    Args:
-        RH (xr.DataArray): relative humidity [%]
-        sat_vapor_pressure (xr.DataArray): saturation vapor pressure [Pa]
-
-    Returns:
-        xr.DataArray: vapor pressure [Pa]
-    """
-    return (RH/100)*sat_vapor_pressure
-
-
-def calculate_net_radiation(flds: xr.DataArray, fire: xr.DataArray, fsds: xr.DataArray, 
-                            fsr: xr.DataArray) -> xr.DataArray:
-    """Calculates net radiation
-
-    Args:
-        flds (xr.DataArray): downward longwave radiation [W/m2]
-        fire (xr.DataArray): upward longwave radiation [W/m2]
-        fsds (xr.DataArray): downward shortwave radiation [W/m2]
-        fsr (xr.DataArray): upward shortwave radiation[ W/m2]
-
-    Returns:
-        xr.DataArray: net radiation [W/m2]
-    """
-    return flds - fire + fsds - fsr
-
-
-def calculate_penman_monteith_pet(wind_10m: xr.DataArray, tempC: xr.DataArray,
-                                  rh: xr.DataArray, flds: xr.DataArray, 
-                                  fire: xr.DataArray, fsds: xr.DataArray,
-                                  fsr: xr.DataArray, pbot: xr.DataArray,
-                                  pco2: xr.DataArray, co2_fert: bool=True,
-                                  rs_slope: float=0.05) -> xr.DataArray:
-    """Calculates PET based on the FAO Penman-Monteith method
-
-    Args:
-        wind_10m (xr.DataArray): 10-m wind speed [m/s]
-        tempC (xr.DataArray): air temperature [degrees C]
-        rh (xr.DataArray): relative humidity [%]
-        flds (xr.DataArray): downward longwave radiation [W/m2]
-        fire (xr.DataArray): upward longwave radiation [W/m2]
-        fsds (xr.DataArray): downward shortwave radiation [W/m2]
-        fsr (xr.DataArray): upward shortwave radiation [W/m2]
-        pbot (xr.DataArray): 
-        pco2 (xr.DataArray): 
-        co2_fert (bool, optional): whether to adjust PET for CO2 fertilization. 
-                                Defaults to True
-        pco2 (float, optional): slope of stomatal resistance to CO2 concentration. 
-                                Defaults to 0.05
-
-    Returns:
-        xr.DataArray: potential evapotranspiration [mm]
-    """
-    
-    GAMMA = 0.066  # Psychrometric constant [kPa/°C]
-    
-    # calculate 2-m wind speed [m/s]
-    u2 = wind_10m*(4.87/(np.log(67.8*10 - 5.42)))
-    
-    # saturation vapor pressure [Pa]
-    esat = calculate_sat_vapor_press(tempC)
-    
-    # actual vapor pressure [Pa]
-    eact = calculate_vapor_pressure(rh, esat)
-    
-    # convert to kPa
-    esat_kpa = esat/1000.0
-    eact_kpa = eact/1000.0
-    
-    # vapor pressure deficit [kPa]
-    vpd = esat_kpa - eact_kpa
-    
-    # net radiation [W/m2]
-    rn = calculate_net_radiation(flds, fire, fsds, fsr)*86400/1e6 # convert to MJ/m2/day
-    
-    delta = (4098 * (esat_kpa)) / ((tempC + 237.3)**2)
-    
-    numerator = (0.408 * delta * (rn - 0.0)) + (GAMMA * (900 / (tempC + 273.15)) * u2 * vpd)
-    if co2_fert:
-        co2 = (pco2/pbot)*1E6
-        denominator = delta + GAMMA * (1 + u2*(0.34 + (rs_slope/208)*(co2 - 300)))
-    else:
-        denominator = delta + GAMMA * (1 + 0.34 * u2)
-    
-    return numerator / denominator
-
-def get_holdridge_climate(ds: xr.Dataset, ds_hourly: xr.Dataset, 
-                          elevation: xr.DataArray) -> xr.Dataset:
-    """Process LENS datasets to calculate annual values needed to calculate Holdridge Life
-    Zones
-
-    Args:
-        ds (xr.Dataset): LENS dataset, including variables TSA, RAIN, SNOW, U10, RH, 
-            FLDS, FIRE, FSDS, FSR, PBOT, and PCO2 
-        ds_frost (xr.Dataset): dataset with variable to calculate frost days
-        elevation (xr.DataArray): elevation dataset [m]
-        frost_temp_var (str, optional): variable used to calculate frost days on ds_frost 
-            dataset. Defaults to 'TSA'.
-        frost_frequency (str, optional): Frequency of ds_frost dataset. 
-        Defaults to 'hourly'.
-
-    Returns:
-        xr.Dataset: output dataset with required variables to calculate Holdridge Life 
-        Zones
-    """
-    
-    # calculate frost days
-    frost_temp = ds_hourly['TSA'] - 273.15
-    frost_days = get_frost_days(frost_temp, frequency='hourly')
-    frost_days.name = 'frost_days'
-    
-    tempC = ds.TSA - 273.15
-    
-    # calculate biotemperature, sea-level temperature, and MAT
-    biotemperature = calculate_biotemperature(tempC)
-    sealevel_temp = calculate_sealevel_biotemp(tempC, elevation)
-    mean_annual_temp = calculate_annual_mean(tempC).to_dataset(name='tempC')
-    
-    # calculate annual precipitation
-    precipitation = calculate_annual_precip(ds.RAIN, ds.SNOW)
-       
-    pet = calculate_penman_monteith_pet(ds.U10, tempC, ds.RH2M, ds.FLDS, ds.FIRE,
-                                           ds.FSDS, ds.FSR, ds.PBOT, ds.PCO2, co2_fert=True)
-    pet_annual = calculate_annual_sum(pet)
-    pet_annual.name = 'PET'   
-    
-    # Aridity index
-    pet_ratio = pet_annual/precipitation
-    pet_ratio.name = 'pet_ratio'
-
-    elevation.name = 'elevation'
-    
-    out_dat = xr.merge([biotemperature, sealevel_temp, pet_ratio, pet_annual,
-                     precipitation, mean_annual_temp, elevation])
-    
-    return out_dat
-
-
-def get_rolling_data(da: xr.DataArray, rolling_time: int, start_year: int,
-                     end_year: int) -> xr.DataArray:
-    """Calculate rolling climate for an input data array and interval
-
-    Args:
-        da (xr.DataArray): input data array
-        rolling_time (int): rolling time interval
-        start_year (int): start year
-        end_year (int): end year
-
-    Returns:
-        xr.DataArray: output data array
-    """
-
-    new_start = int(start_year + rolling_time/2)
-    new_end = int(end_year - rolling_time/2 + 1)
-    
-    da_rolling = da.rolling(year=rolling_time, center=True).mean().compute()
-    da_rolling = da_rolling.sel(year=slice(new_start, new_end))
-    
-    return da_rolling
-
-
-def calculate_rolling_averages(clim_dat: xr.Dataset, rolling_time: int, start_year: int,
-                               end_year: int, out_dir: str, ssp: str):
-    """Calculate rolling averages for Holdridge Life Zone variables
-
-    Args:
-        clim_dat (xr.Dataset): dataset with necessary variables
-        rolling_time (int): rolling average interval
-        start_year (int): starting year
-        end_year (int): ending year
-        out_dir (str): output directory for files
-        ssp (str): SSP scenario, for file naming
-    """
-    
-    variables = ['biotemperature', 'frost_days', 'sealevel_temp', 'precipitation',
-                 'pet_ratio_pm', 'pet_ratio_hold', 'PET_pm', 'tempC']
-    for variable in variables:
-        
-        print(f"Processing {variable}...")
-        
-        if variable == 'frost_days':
-            
-            file_path = os.path.join(out_dir, f'frost_free_rolling_{ssp}.nc')
-            if not os.path.exists(file_path):
-                frost_days = get_rolling_data(clim_dat[variable], rolling_time, start_year,
-                                            end_year)
-                da = get_frost_free(frost_days)
-                da.to_netcdf(file_path)
-                del da, frost_days
-            
-            file_path = os.path.join(out_dir, f'frost_free_average_rolling_{ssp}.nc')
-            if not os.path.exists(file_path):
-                frost_days = get_rolling_data(clim_dat[variable], rolling_time, start_year,
-                                            end_year)
-                # calculate average frost-free as well
-                frost_days_av = frost_days.mean(dim='ensemble')
-                frost_free = get_frost_free(frost_days_av)
-                frost_free.to_netcdf(file_path)
-                del frost_days_av, frost_free, frost_days
-        else:
-            file_path = os.path.join(out_dir, f'{variable}_rolling_{ssp}.nc')
-            if not os.path.exists(file_path):
-                da = get_rolling_data(clim_dat[variable], rolling_time, start_year, end_year)
-                da.to_netcdf(file_path)
-                del da
-        
-        gc.collect()
-        try:
-            dask.array.core.clear_blit_cache()
-        except Exception:
-            pass
-
-
-def bin_all_temperature_data(rolling_dir: str, biozone_dir: str, latzone_dir: str,
-                             ssp: str):
-    """Bin up temperature data across an ensemble for use in Holdridge Life Zone classification
-
-    Args:
-        rolling_dir (str): directory of rolling climate data
-        biozone_dir (str): directory to write biotemperature zones
-        latzone_dir (str): directory to write latidude zones
-        ssp (str): SSP tag, for file naming
-    """
-    
-    # read in datasets
-    biotemp = xr.open_dataset(os.path.join(rolling_dir, f'biotemperature_rolling_{ssp}.nc'))
-    sealevel_temp = xr.open_dataset(os.path.join(rolling_dir, f'sealevel_temp_rolling_{ssp}.nc'))
-    frost_free = xr.open_dataset(os.path.join(rolling_dir, f'frost_free_rolling_{ssp}.nc'))
-    
-    # loop across ensembles to save memory
-    ensembles = np.unique(biotemp.ensemble)
-    for ens in ensembles:
-        biozones, latzones = bin_temperature_data(biotemp.biotemperature.sel(ensemble=ens),
-                                                  sealevel_temp.sealevel_temp.sel(ensemble=ens),
-                                                  frost_free.frost_days.sel(ensemble=ens))
-        
-        biozones.to_netcdf(os.path.join(biozone_dir, f'biozones_rolling_{ens}_{ssp}.nc'))
-        latzones.to_netcdf(os.path.join(latzone_dir, f'latzones_rolling_{ens}_{ssp}.nc'))
-
-
-def bin_average_temperature_data(rolling_dir: str, biozone_dir: str, latzone_dir: str,
-                             ssp: str):
-    """Bin up temperature data across an ensemble for use in Holdridge Life Zone classification
-
-    Args:
-        rolling_dir (str): directory of rolling climate data
-        biozone_dir (str): directory to write biotemperature zones
-        latzone_dir (str): directory to write latidude zones
-        ssp (str): SSP tag, for file naming
-    """
-    
-    # read in datasets
-    biotemp = xr.open_dataset(os.path.join(rolling_dir, f'biotemperature_rolling_{ssp}.nc'))
-    sealevel_temp = xr.open_dataset(os.path.join(rolling_dir, f'sealevel_temp_rolling_{ssp}.nc'))
-    frost_free_av = xr.open_dataset(os.path.join(rolling_dir,
-                                                 f"frost_free_average_rolling_{ssp}.nc"))
-    
-    # take average
-    biotemp_av = biotemp.biotemperature.mean(dim='ensemble')
-    sealevel_temp_av = sealevel_temp.sealevel_temp.mean(dim='ensemble')
-    
-    # bin up temperature data
-    biozones_av, latzones_av = bin_temperature_data(biotemp_av, sealevel_temp_av,
-                                                    frost_free_av.frost_days)
-    biozones_av.to_netcdf(os.path.join(biozone_dir,
-                                   f'biozones_rolling_average_{ssp}.nc'))
-    latzones_av.to_netcdf(os.path.join(latzone_dir,
-                                   f'latzones_rolling_average_{ssp}.nc'))
-
-
-def bin_temperature_data(biotemperature: xr.DataArray, sealevel_temperature: xr.DataArray, 
-                         frost_free: xr.DataArray) -> tuple[xr.DataArray, xr.DataArray]:
-    """_summBin up temperature data for an ensemble member for use in Holdridge Life Zone classification
-
-    Args:
-        biotemperature (xr.DataArray): biotemperature [degrees C]
-        sealevel_temperature (xr.DataArray): sealevel biotemperature [degrees C]
-        frost_free (xr.DataArray): frost-free mask
-
-    Returns:
-        tuple[xr.DataArray, xr.DataArray]: [biotemperature zones, latitudinal zones]
-    """
-    
-    biozones = bin_biotemperature(biotemperature, frost_free)
-    latzones = bin_sealeveltemp(sealevel_temperature, frost_free)
-    #biozones_correct = correct_biozones(biozones, latzones)
-
-    return biozones, latzones
-
-
-def bin_biotemperature(biotemp_annual: xr.DataArray, frost_free: xr.DataArray) -> xr.Dataset:
-    """Bin up biotemperature
-
-    Args:
-        biotemp_annual (xr.DataArray): biotemperature [degrees C]
-        frost_free (xr.DataArray): frost-free area [0/1]
-
-    Returns:
-        xr.Dataset: binned biotemperature
-    """
-    # bio_labels = ['alvar', 'alpine', 'subalpine', 'montane', 'premontane', 'basal']
-    bio_labels = ['polar', 'subpolar', 'boreal', 'cool temperate', 'subtropical', 'tropical']
-    biotemp_zone = bin_values(biotemp_annual.load(), _TEMP_LIMITS, bio_labels)
-    
-    biotemp_zone = xr.where(
-        (biotemp_zone == "subtropical") & (~frost_free),
-        "warm temperate", biotemp_zone)
-    
-    biotemp_zone = xr.where(
-        (biotemp_zone == "tropical") & (~frost_free),
-        "warm temperate", biotemp_zone)
-    
-    bio_labels_final = ['polar', 'subpolar', 'boreal', 'cool temperate', 'warm temperate',
-                         'subtropical', 'tropical']
-    biotemp_zone.name = 'altitude_zone'
-    zones_int = map_to_int(biotemp_zone.load(), bio_labels_final).to_dataset(name='altitude_zone_int')
-    
-    return xr.merge([biotemp_zone, zones_int])
-
-
-def bin_sealeveltemp(sealevel_temp: xr.DataArray, frost_free: xr.DataArray) -> xr.DataArray:
-    """Bin up sea-level temperature 
-
-    Args:
-        sealevel_temp (xr.DataArray): sea-level biotemperature [degrees C]
-        frost_free (xr.DataArray): frost-free area [0/1]
-
-    Returns:
-        xr.DataArray: latitude bins
-    """
-    temp_labels = ['polar', 'subpolar', 'boreal', 'cool temperate', 'subtropical', 'tropical']
-    
-    seatemp_loaded = sealevel_temp.load()
-    seatemp_zone = bin_values(seatemp_loaded, _TEMP_LIMITS, temp_labels)
-
-    seatemp_zone = xr.where(
-        (seatemp_zone == "subtropical") & (~frost_free),
-        "warm temperate",
-        seatemp_zone)
-    
-    seatemp_zone = xr.where(
-        (seatemp_zone == "tropical") & (~frost_free),
-        "warm temperate",
-        seatemp_zone)
-    
-    seatemp_zone.name = 'latitude_zone'
-
-    temp_labels_final = ['polar', 'subpolar', 'boreal', 'cool temperate', 'warm temperate',
-                         'subtropical', 'tropical']
-    
-    # map zone names to integers
-    zones_int = map_to_int(seatemp_zone.load(), temp_labels_final).to_dataset(name='latitude_zone_int')
-
-    return xr.merge([seatemp_zone, zones_int])
-
-
-def bin_precip(precipitation: xr.DataArray) -> xr.Dataset:
-    """Bin up precipitation
-
-    Args:
-        precipitation (xr.DataArray): annual precipitation [mm/yr]
-
-    Returns:
-        xr.Dataset: precipitation bins
-    """
-    precip_bins = [125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0]
-    precip_labels = ['superarid', 'perarid', 'arid', 'semiarid', 'subhumid', 'humid',
-                     'perhumid', 'superhumid']
-
-    precip_loaded = precipitation.load()
-    precip_zone = bin_values(precip_loaded, precip_bins, precip_labels)
-    
-    precip_zone.name = 'precip_zone'
-
-    # map zone names to integers
-    zones_int = map_to_int(precip_zone.load(), precip_labels).to_dataset(name='precip_zone_int')
-
-    return xr.merge([precip_zone, zones_int])
-
-
-def bin_aridity(pet_ratio: xr.DataArray) -> xr.Dataset:
-    """Bin up aridity index
-
-    Args:
-        pet_ratio (xr.DataArray): annual pet ratio [unitless]
-
-    Returns:
-        xr.Dataset: aridity bins
-    """
-    pet_bins = [0.25, 0.5, 1.0, 2.0, 4.0, 8.0, 16.0, 32.0]
-    pet_labels = ['superhumid', 'perhumid', 'humid', 'subhumid', 'semiarid', 'arid',
-                     'perarid', 'superarid']
-    
-    pet_loaded = pet_ratio.load()
-    pet_zone = bin_values(pet_loaded, pet_bins, pet_labels)
-    
-    pet_zone.name = 'pet_zone'
-
-    # map zone names to integers
-    zones_int = map_to_int(pet_zone.load(), pet_labels).to_dataset(name='pet_zone_int')
-
-    return xr.merge([pet_zone, zones_int])
-
-
-def correct_biozones(biozones: xr.DataArray, latzones: xr.DataArray) -> xr.DataArray:
-    """Correct biotemperature zonation depending on latitudinal zonation.
-       If the latitude zone is equal to the biotemperature zone, the biotemperature
-       zone is set to "basal"
-    
-
-    Args:
-        biozones (xr.DataArray): input biotemperature zonation
-        latzones (xr.DataArray): input latitudinal zonation
-
-    Returns:
-        xr.DataArray: corrected biotemperature zonation
-    """
-    same_zone = biozones.altitude_zone_int == latzones.latitude_zone_int
-    biozones['altitude_zone'] = xr.where(same_zone, 'basal', biozones.altitude_zone)
-    biozones['altitude_zone_int'] = xr.where(same_zone, 6, biozones.altitude_zone_int)
-    
-    return biozones
-
-
-def bin_values(da: xr.DataArray, bin_levels: list[float], bin_names: list[str]) -> xr.DataArray:
-    """Bin up values in an input data array according to input arrays
-
-    Args:
-        da (xr.DataArray): input data array
-        bin_levels (list[int]): bin thresholds
-        bin_names (list[str]): bin names
-
-    Returns:
-        xr.DataArray: output binned array
-    """
-    
-    da_classified = xr.apply_ufunc(np.digitize, da, bin_levels)
-    labels = np.array(bin_names)
-    
-    zones = xr.apply_ufunc(
-        lambda i: labels[i],
-        da_classified,
-        vectorize=True,
-        dask="parallelized",
-        output_dtypes=[str]
-    )
-    
-    return zones
-
-
-def map_to_int(da: xr.DataArray, labels: list[str]) -> xr.DataArray:
-    """Maps a string data array to an integer based on ordered input list
-
-    Args:
-        da (xr.DataArray): input string data array
-        labels (list[str]): ordered list
-
-    Returns:
-        xr.DataArray: output integer array
-    """
-    
-    zone_map = {label: i for i, label in enumerate(labels)}
-    zones = xr.apply_ufunc(
-        lambda z: zone_map.get(z, -1),  # returns -1 if z not found (e.g., nan)
-        da,
-        vectorize=True,
-        dask="allowed",  # optional, if you're using dask
-        output_dtypes=[int]
-    )
-    
-    return zones
-
-
-def classify_average_hlz(rolling_dir: str, holdridge_dat: pd.DataFrame,
-                         supertropical_dat: pd.DataFrame,
-                         holdridge_zones: list[str], latzone_dir: str, biozone_dir: str,
-                         out_dir: str, ssp: str, pet_type='pm_co2'):
-    """Classifies Holdridge Life Zones across an average dataset
-
-    Args:
-        rolling_dir (str): directory with rolling climate data
-        holdridge_dat (pd.DataFrame): dataframe with HLZ hexagon centroid data
-        holdridge_zones (list[str]): list of HLZ names
-        latzone_dir (str): directory with latitudinal zonation data
-        biozone_dir (str): directory with biotemperature zonation data
-        out_dir (str): output directory to write files
-        ssp (str): SSP scenario, for file naming
-    """
-    
-    biotemp = xr.open_dataset(os.path.join(rolling_dir, f'biotemperature_rolling_{ssp}.nc'))
-    pet_ratio_pm = xr.open_dataset(os.path.join(rolling_dir, f'pet_ratio_pm_rolling_{ssp}.nc'))
-    pet_ratio_hold = xr.open_dataset(os.path.join(rolling_dir, f'pet_ratio_hold_rolling_{ssp}.nc'))
-    precip = xr.open_dataset(os.path.join(rolling_dir, f'precipitation_rolling_{ssp}.nc'))
-    tempc = xr.open_dataset(os.path.join(rolling_dir, f'tempC_rolling_{ssp}.nc'))
-    frost_free = xr.open_dataset(os.path.join(rolling_dir, f'frost_free_average_rolling_{ssp}.nc'))
-    latzones = xr.open_dataset(os.path.join(latzone_dir,
-                                                f'latzones_rolling_average_{ssp}.nc'))
-    biozones = xr.open_dataset(os.path.join(biozone_dir,
-                                                f'biozones_rolling_average_{ssp}.nc'))
-    pet_ratio_co2 = xr.open_dataset(os.path.join(rolling_dir, f'pet_ratio_pm_co2_rolling_{ssp}.nc'))
-    
-    biotemp_av = biotemp.mean(dim='ensemble')
-    pet_rat_pm_av = pet_ratio_pm.mean(dim='ensemble')
-    pet_rat_pm_co2_av = pet_ratio_co2.mean(dim='ensemble')
-    pet_rat_hold_av = pet_ratio_hold.mean(dim='ensemble')
-    precip_av = precip.mean(dim='ensemble')
-    tempc_av = tempc.mean(dim='ensemble')
-    
-    
-    clim_dat = xr.merge([biotemp_av, pet_rat_pm_av, pet_rat_hold_av,
-                         pet_rat_pm_co2_av,
-                         precip_av, tempc_av, frost_free, latzones,
-                         biozones])
-    hlz_ds = get_hlz_classification(clim_dat, holdridge_dat, supertropical_dat,
-                                    holdridge_zones, pet_type=pet_type)
-    hlz_ds.to_netcdf(os.path.join(out_dir, f'hlz_average_{ssp}.nc'))
-
-
-def classify_all_hlz(rolling_dir: str, holdridge_dat: pd.DataFrame,
-                     supertropical_dat: pd.DataFrame,
-                     holdridge_zones: list[str], latzone_dir: str, biozone_dir: str,
-                     out_dir: str, ssp: str, pet_type='pm_co2', average_precip=False):
-    """Classifies Holdridge Life Zones across an entire ensemble dataset
-
-    Args:
-        rolling_dir (str): directory with rolling climate data
-        holdridge_dat (pd.DataFrame): dataframe with HLZ hexagon centroid data
-        holdridge_zones (list[str]): list of HLZ names
-        latzone_dir (str): directory with latitudinal zonation data
-        biozone_dir (str): directory with biotemperature zonation data
-        out_dir (str): output directory to write files
-        ssp (str): SSP scenario, for file naming
-    """
-    
-    biotemp = xr.open_dataset(os.path.join(rolling_dir, f'biotemperature_rolling_{ssp}.nc'))
-    pet_ratio_pm = xr.open_dataset(os.path.join(rolling_dir, f'pet_ratio_pm_rolling_{ssp}.nc'))
-    pet_ratio_hold = xr.open_dataset(os.path.join(rolling_dir, f'pet_ratio_hold_rolling_{ssp}.nc'))
-    precip = xr.open_dataset(os.path.join(rolling_dir, f'precipitation_rolling_{ssp}.nc'))
-    tempc = xr.open_dataset(os.path.join(rolling_dir, f'tempC_rolling_{ssp}.nc'))
-    frost_free = xr.open_dataset(os.path.join(rolling_dir, f'frost_free_rolling_{ssp}.nc'))
-    pet_ratio_co2 = xr.open_dataset(os.path.join(rolling_dir, f'pet_ratio_pm_co2_rolling_{ssp}_yang.nc'))
-    
-    if average_precip:
-        pet_ratio_pm_av = pet_ratio_pm.mean(dim='ensemble')
-        pet_rat_hold_av = pet_ratio_hold.mean(dim='ensemble')
-        pet_ratio_co2_av = pet_ratio_co2.mean(dim='ensemble')
-        precip_av = precip.mean(dim='ensemble')
-    
-    
-    ensembles = np.unique(biotemp.ensemble)
-    for ens in ensembles:
-        latzones = xr.open_dataset(os.path.join(latzone_dir,
-                                                f'latzones_rolling_{ens}_{ssp}.nc'))
-        biozones = xr.open_dataset(os.path.join(biozone_dir,
-                                                f'biozones_rolling_{ens}_{ssp}.nc'))
-        
-        if average_precip:
-            clim_dat = xr.merge([biotemp.sel(ensemble=ens),
-                                pet_ratio_pm_av,
-                                pet_rat_hold_av,
-                                pet_ratio_co2_av,
-                                precip_av,
-                                tempc.sel(ensemble=ens),
-                                frost_free.sel(ensemble=ens),
-                                latzones, biozones])
-        else:
-            clim_dat = xr.merge([biotemp.sel(ensemble=ens),
-                    pet_ratio_pm.sel(ensemble=ens),
-                    pet_ratio_hold.sel(ensemble=ens),
-                    pet_ratio_co2.sel(ensemble=ens),
-                    precip.sel(ensemble=ens),
-                    tempc.sel(ensemble=ens),
-                    frost_free.sel(ensemble=ens),
-                    latzones, biozones])
-    
-        hlz_ds = get_hlz_classification(clim_dat, holdridge_dat, supertropical_dat, 
-                                        holdridge_zones, pet_type=pet_type)
-        hlz_ds.to_netcdf(os.path.join(out_dir, f'hlz_{ens}_{ssp}.nc'))
-
-
-def get_hlz_classification(clim_dat: xr.Dataset, holdridge_dat: pd.DataFrame,
-                           supertropical_dat: pd.DataFrame,
-                            holdridge_zones: list[str],
-                            pet_type='pm_co2') -> xr.Dataset:
-    """Classify gridcells into Holdridge Life Zones for each year in a dataset
-
-    Args:
-        clim_dat (xr.Dataset): input climate data set
-        holdridge_dat (pd.DataFrame): dataframe with HLZ hexagon centroid data
-        holdridge_zones (list[str]): list of HLZ names
-
-    Returns:
-        xr.Dataset: HLZ classification dataset
-    """
-    
-    # loop through each year in dataset and classify gridcells
-    years = np.unique(clim_dat.year)
-    hlz_dat = []
-    for year in years:
-        sub = clim_dat.sel(year=year)
-        hlz_dat.append(classify_holdridge_hexagons(sub, holdridge_dat, supertropical_dat,
-                                                   pet_type=pet_type))
-    zones = xr.concat(hlz_dat, dim='year')
-    zones = zones.assign_coords(variable=("year", years))
-    zones = zones.to_dataset(name='holdridge_zone')
-
-    # create an integer array from the names
-    zones_int = map_to_int(zones.holdridge_zone, holdridge_zones)
-    zones_int = zones_int.to_dataset(name='holdridge_int')
-
-    # merge into one dataset
-    hlz_ds = xr.merge([zones, zones_int])
-    hlz_ds = hlz_ds.where(clim_dat.landfrac > 0.0)
-    
-    if np.any(hlz_ds.holdridge_int.values == -1):
-        raise ValueError("Error: -1 found in data array!")
-
-    return hlz_ds
-
-
-def classify_holdridge_hexagons(dat: xr.Dataset, holdridge_dat: pd.DataFrame,
-                                supertropical_dat: pd.DataFrame,
-                                pet_type='pm_co2') -> xr.DataArray:
-    """Classify Holdridge Life Zones for a set of gridcells
-
-    Args:
-        dat (xr.Dataset): input dataset
-        holdridge_dat (pd.DataFrame): dataframe with HLZ hexagon centroid data
-        holdridge_zones (list[str]): list of possible holdridge life zones
-        type (str, optional): method to classify. defaults to 'euclid'
-
-    Returns:
-        xr.DataArray: holdridge life zones
-    """
-    
-    # grab centroid data
-    hold_pet = holdridge_dat['PET_ratio'].values
-    hold_temp = holdridge_dat['biotemp'].values
-    hold_precip = holdridge_dat['precip'].values
-    
-    # flatten grid for vectorized distance computation
-    dat_flat = dat.stack(grid=('lat', 'lon'))
-    if pet_type == 'pm':
-        pet_vals = dat_flat['pet_ratio_pm'].values[:, np.newaxis]
-    elif pet_type == 'pm_co2':
-        pet_vals = dat_flat['pet_ratio_pm_co2'].values[:, np.newaxis]
-    elif pet_type == 'hold':
-        pet_vals = dat_flat['pet_ratio_hold'].values[:, np.newaxis]
-    else:
-        ValueError("Incorrect pet_type specified.")
-        return None
-        
-    biotemp_vals = dat_flat['biotemperature'].values[:, np.newaxis]
-    precip_vals = dat_flat['precipitation'].values[:, np.newaxis]
-    tempc_arr = dat_flat['tempC'].values[:, np.newaxis]
-    
-    frost_free = dat_flat['frost_days'].values
-    tempc_vals = dat_flat['tempC'].values
-    
-    # calculate euclidean distance
-    euclid_dist = euclidean_distance(pet_vals, hold_pet, biotemp_vals, hold_temp,
-                                        precip_vals, hold_precip)
-    
-    # assign closest centroid biome
-    best_idx = np.argmin(euclid_dist, axis=1)
-    
-    # get biomes and latitude regions
-    biome_labels = holdridge_dat['biome'].values[best_idx]
-    region_labels_lat = holdridge_dat['latitude_region'].values[best_idx]
-    lat_zone = holdridge_dat['latitude_zone'].values[best_idx]
-      
-    # correct for frost free areas
-    hzones = region_labels_lat.copy()
-    is_sub_tropical = (lat_zone == 'warm temperate') & frost_free  
-    hzones[is_sub_tropical] = 'subtropical ' + biome_labels[is_sub_tropical]
-        
-    # add this for new "no analog" climates
-    is_super_tropical = (tempc_vals > 30.0)
-    
-    if len(is_super_tropical) > 0:
-        hold_super_pet = supertropical_dat['PET_ratio'].values
-        hold_super_temp = supertropical_dat['biotemp'].values
-        hold_super_precip = supertropical_dat['precip'].values
-        
-        euclid_dist_super = euclidean_distance(
-            pet_vals[is_super_tropical],
-            hold_super_pet,
-            tempc_arr[is_super_tropical],
-            hold_super_temp,
-            precip_vals[is_super_tropical],
-            hold_super_precip
-        )
-        best_idx_super = np.argmin(euclid_dist_super, axis=1)
-        region_labels_lat_super = supertropical_dat['latitude_region'].values[best_idx_super]
-        hzones[is_super_tropical] = region_labels_lat_super
-        
-    holdridge_zone_da = xr.DataArray(
-        hzones.reshape(dat['biotemperature'].shape),
-        coords=dat['biotemperature'].coords,
-        dims=dat['biotemperature'].dims,
-        name='holdridge_zone'
-    )
-
-    return holdridge_zone_da
-
-
-def euclidean_distance(pet_1: np.array, pet_2: np.array, biotemp_1: np.array,
-                       biotemp_2: np.array, precip_1: np.array, precip_2: np.array) -> np.array:
-    """Get the Euclidean distance of an input set of arrays
-       Used to calculate Holdrige Life Zone classification
-
-    Args:
-        pet_1 (np.array): PET array 1
-        pet_2 (np.array): PET array 2
-        biotemp_1 (np.array): Biotemperature array 1
-        biotemp_2 (np.array): Biotemperature array 2
-        precip_1 (np.array): Precipitation array 1
-        precip_2 (np.array): Precipitation array 2
-
-    Returns:
-        np.array: Output Euclidean distance
-    """
-    
-    pet_dist = get_squared_diff(pet_1, pet_2, lognorm=True)
-    
-    temp_dist = get_squared_diff(biotemp_1, biotemp_2, lognorm=True)
-    
-    precip_dist = get_squared_diff(precip_1, precip_2, lognorm=True)
-    
-    return np.sqrt(pet_dist + temp_dist + precip_dist)
-
-
-def get_squared_diff(da1: np.array, da2: np.array, lognorm: bool=False) -> np.array:
+def get_squared_diff(da1: np.array, da2: np.array, lognorm: bool=True) -> np.array:
     """Get squared difference between two input arrays
 
     Args:
         da1 (np.array): array 1
         da2 (np.array): array 2
-        lognorm (bool, optional): whether or not to take log2 of data first. Defaults to False.
+        lognorm (bool, optional): whether or not to take log2 of data first. 
+        Defaults to True.
 
     Returns:
         np.array: output squared difference
@@ -993,104 +28,158 @@ def get_squared_diff(da1: np.array, da2: np.array, lognorm: bool=False) -> np.ar
         return (da1 - da2) ** 2
 
 
-def read_hlz_data(hlz_dir: str, ssp: str, average: bool=False) -> xr.Dataset:
-    """Read in HLZ classification data
+def euclidean_distance(arid_1: np.array, arid_2: np.array, biotemp_1: np.array,
+                       biotemp_2: np.array, precip_1: np.array, precip_2: np.array) -> np.array:
+    """Get the Euclidean distance of an input set of arrays
+       Used to calculate Holdrige Life Zone classification
 
     Args:
-        hlz_dir (str): directory where files are located
-        ssp (str): SSP scenario
-        average (bool, optional): whether to get average dataset or not. Defaults to False.
+        arid_1 (np.array): aridity array 1
+        arid_2 (np.array): aridity array 2
+        biotemp_1 (np.array): biotemperature array 1
+        biotemp_2 (np.array): biotemperature array 2
+        precip_1 (np.array): precipitation array 1
+        precip_2 (np.array): precipitation array 2
 
     Returns:
-        xr.Dataset: HLZ dataset
+        np.array: Output Euclidean distance
     """
-    data_vars = ['holdridge_int', 'landmask']    
     
-    # read in data
-    if average:
-        ds = xr.open_dataset(os.path.join(hlz_dir, f'hlz_average_{ssp}.nc'))
-        ds = preprocess(ds, data_vars)
+    pet_dist = get_squared_diff(arid_1, arid_2, lognorm=True)
+    
+    temp_dist = get_squared_diff(biotemp_1, biotemp_2, lognorm=True)
+    
+    precip_dist = get_squared_diff(precip_1, precip_2, lognorm=True)
+    
+    return np.sqrt(pet_dist + temp_dist + precip_dist)
+
+
+def get_closest_centroid(arid_flat, biotemp_flat, precip_flat, centroid_dat,
+                         hypertropical=False):
+    
+    if hypertropical:
+        dat = centroid_dat[centroid_dat['latitude_zone'] == 'hypertropical'].copy()
     else:
-        files = [
-                os.path.join(hlz_dir, f) 
-                for f in os.listdir(hlz_dir)
-                if f.endswith(f'_{ssp}.nc')
-            ]
-        ds = xr.open_mfdataset(
-            sorted(files),
-            combine="nested",
-            concat_dim="ensemble",
-            preprocess=functools.partial(preprocess, data_vars=data_vars),
-            parallel=True,
-            autoclose=True,
-        )
+        dat = centroid_dat[centroid_dat['latitude_zone'] != 'hypertropical'].copy()
+    
+    # grab centroid data
+    hold_arid = dat['PET_ratio'].values
+    hold_temp = dat['biotemp'].values
+    hold_precip = dat['precip'].values
+    
+    # calculate euclidean distance
+    euclid_dist = euclidean_distance(arid_flat, hold_arid, biotemp_flat, hold_temp,
+                                     precip_flat, hold_precip)
+    
+    # assign closest centroid biome
+    best_idx = np.argmin(euclid_dist, axis=1)
+    
+    # get biomes and latitude regions from closest centroid
+    biome_labels = dat['biome'].values[best_idx]
+    lat_regions = dat['latitude_region'].values[best_idx]
+    lat_zones = dat['latitude_zone'].values[best_idx]
+    
+    return biome_labels, lat_regions, lat_zones
+
+
+def classify_holdridge_zones(dat: xr.Dataset, centroid_dat: pd.DataFrame,
+                             holdridge_zones: list[str]) -> xr.DataArray:
+    """Classify Holdridge Life Zones for a set of gridcells
+
+    Args:
+        dat (xr.Dataset): input dataset
+        centroid_dat (pd.DataFrame): dataframe with HLZ hexagon centroid data
+        holdridge_zones (list[str]): ordered list of holdridge zones
+
+    Returns:
+        xr.DataArray: holdridge life zones
+    """
+
+    # flatten grid for vectorized distance computation
+    dat_flat = dat.stack(grid=('lat', 'lon'))
+    
+    arid_flat = dat_flat['pet_ratio'].values[:, np.newaxis]
+    biotemp_flat = dat_flat['biotemperature'].values[:, np.newaxis]
+    precip_flat = dat_flat['precipitation'].values[:, np.newaxis]
+    tempc_flat = dat_flat['tempC'].values[:, np.newaxis]
+    frost_free_vals = dat_flat['frost_days'].values
+    tempc_vals = dat_flat['tempC'].values
+    
+    # find closest holdridge centroid
+    biome_labels, lat_regions, lat_zones = get_closest_centroid(arid_flat, biotemp_flat,
+                                                                precip_flat, centroid_dat)
+
+    # correct for frost free areas
+    hzones = lat_regions.copy()
+    
+    # subtropical when latitude zone is warm temperatue but no frost
+    is_sub_tropical = (lat_zones == 'warm temperate') & frost_free_vals  
+    hzones[is_sub_tropical] = 'subtropical ' + biome_labels[is_sub_tropical]
         
-    ds = fix_premontane(ds)
+    # add this for new "no analog" climates
+    is_hypertropical = (tempc_vals > 30.0)
+    
+    if len(is_hypertropical) > 0:
+    
+        # reclassify zones above 30 degrees biotemperature
+        _, lat_regions_hyper, _ = get_closest_centroid(
+            arid_flat[is_hypertropical],
+            tempc_flat[is_hypertropical],
+            precip_flat[is_hypertropical], 
+            centroid_dat,
+            hypertropical=True,
+            )
+        hzones[is_hypertropical] = lat_regions_hyper
 
-    return fix_altitude(ds)
+    holdridge_zones_da = xr.DataArray(
+        hzones.reshape(dat['biotemperature'].shape),
+        coords=dat['biotemperature'].coords,
+        dims=dat['biotemperature'].dims,
+        name='holdridge_zone'
+    )
+    # turn into integer array because the strings are annoying to deal with
+    holdridge_zones_int = utils.map_to_int(holdridge_zones_da, holdridge_zones)
+
+    return holdridge_zones_int.to_dataset(name='holdridge_int')
 
 
-def preprocess(data_set: xr.Dataset, data_vars: list[str]) -> xr.Dataset:
-    """Preprocesses an xarray Dataset by subsetting to specific variables - to be used on read-in
+def get_hlz_classification(clim_dat: xr.Dataset, centroid_dat: pd.DataFrame,
+                            holdridge_zones: list[str]) -> xr.Dataset:
+    """Classify gridcells into Holdridge Life Zones for each year in a dataset
 
     Args:
-        data_set (xr.Dataset): input Dataset
+        clim_dat (xr.Dataset): input climate data set
+        centroid_dat (pd.DataFrame): dataframe with HLZ hexagon centroid data
+        holdridge_zones (list[str]): list of HLZ names
 
     Returns:
-        xr.Dataset: output Dataset
+        xr.Dataset: HLZ classification dataset
     """
-
-    return data_set[data_vars]
-
-
-def fix_premontane(hlz_ds: xr.Dataset) -> xr.Dataset:
-    """Removes any 'premontane' indices from HLZ dataset classification
-
-    Args:
-        hlz_ds (xr.Dataset): HLZ classification dataset
-
-    Returns:
-        xr.Dataset: corrected HLZ classification dataset
-    """
-    hlz_ds['holdridge_int'] = xr.where(hlz_ds.holdridge_int == 53, 46,
-                                        hlz_ds.holdridge_int)
-    hlz_ds['holdridge_int'] = xr.where(hlz_ds.holdridge_int == 54, 47,
-                                        hlz_ds.holdridge_int)
-    hlz_ds['holdridge_int'] = xr.where(hlz_ds.holdridge_int == 55, 48,
-                                        hlz_ds.holdridge_int)
-    hlz_ds['holdridge_int'] = xr.where(hlz_ds.holdridge_int == 56, 49,
-                                        hlz_ds.holdridge_int)
-    hlz_ds['holdridge_int'] = xr.where(hlz_ds.holdridge_int == 57, 50,
-                                        hlz_ds.holdridge_int)
-    hlz_ds['holdridge_int'] = xr.where(hlz_ds.holdridge_int == 58, 51,
-                                        hlz_ds.holdridge_int)
-    hlz_ds['holdridge_int'] = xr.where(hlz_ds.holdridge_int == 59, 52,
-                                        hlz_ds.holdridge_int)
+    
+    # loop through each year in dataset and classify gridcells
+    years = np.unique(clim_dat.year)
+    hlz_dat = []
+    for year in years:
+        sub = clim_dat.sel(year=year)
+        hlz_dat.append(classify_holdridge_zones(sub, centroid_dat, holdridge_zones))
+    
+    # concat together and check for errors
+    hlz_ds = xr.concat(hlz_dat, dim='year')
+    hlz_ds = hlz_ds.assign_coords(variable=("year", years))
+    hlz_ds = hlz_ds.where(clim_dat.landfrac > 0.0)
+    
+    if np.any(hlz_ds.holdridge_int.values == -1):
+        raise ValueError("Error: -1 found in data array!")
 
     return hlz_ds
 
 
-def fix_altitude(hlz_ds: xr.Dataset) -> xr.Dataset:
-    """Updates all altitude zones to be the latitude zone - for consistency
-
-    Args:
-        hlz_ds (xr.Dataset): input dataset
-
-    Returns:
-        xr.Dataset: output dataset
-    """
-    for key in _LAT_ALT_DICT:
-        hlz_ds['holdridge_int'] = xr.where(hlz_ds.holdridge_int == key, _LAT_ALT_DICT[key],
-                                        hlz_ds.holdridge_int)
-    return hlz_ds
-
-
-def collapse_hlz_zones(hlz_ds: xr.Dataset, holdridge_zones: pd.DataFrame) -> xr.Dataset:
-    """Collapse Holdridge Life Zones across an ensemble from 68 to 14
+def collapse_hlz_zones(hlz_ds: xr.Dataset, holdridge_dat: pd.DataFrame) -> xr.Dataset:
+    """Collapse Holdridge Life Zones across an ensemble 
 
     Args:
         hlz_ds (xr.Dataset): input HLZ dataset
-        holdridge_zones (pd.DataFrame): dataframe with way to map HLZ zones
+        holdridge_dat (pd.DataFrame): dataframe with way to map HLZ zones
 
     Returns:
         xr.Dataset: output data set
@@ -1099,26 +188,26 @@ def collapse_hlz_zones(hlz_ds: xr.Dataset, holdridge_zones: pd.DataFrame) -> xr.
     collapsed_das = []
     for year in years:
         collapsed_zones = get_collapsed_zones(hlz_ds.sel(year=year).load(),
-                                                  holdridge_zones).to_dataset(name='collapsed_int')
+                                                  holdridge_dat).to_dataset(name='collapsed_int')
         collapsed_das.append(collapsed_zones)
     collapsed_ds = xr.concat(collapsed_das, dim='year')
 
     return collapsed_ds
 
 
-def get_collapsed_zones(hlz_ds: xr.Dataset, holdridge_zones: pd.DataFrame) -> xr.DataArray:
-    """Collapse Holdridge Life Zones across an ensemble but for one year from 68 to 14
+def get_collapsed_zones(hlz_ds: xr.Dataset, holdridge_dat: pd.DataFrame) -> xr.DataArray:
+    """Collapse Holdridge Life Zones across an ensemble but for one year
 
     Args:
         hlz_ds (xr.Dataset): input HLZ dataset
-        holdridge_zones (pd.DataFrame): dataframe with way to map HLZ zones
+        holdridge_dat (pd.DataFrame): dataframe with way to map HLZ zones
 
     Returns:
         xr.DataArray: output data array
     """
     
-    zone_map = dict(zip(holdridge_zones["h_index"],
-                        holdridge_zones["collapsed_zone_index"]))
+    zone_map = dict(zip(holdridge_dat["h_index"],
+                        holdridge_dat["collapsed_zone_index"]))
     
     collapsed_zones_da = xr.apply_ufunc(
         lambda x: zone_map.get(x, -1),
