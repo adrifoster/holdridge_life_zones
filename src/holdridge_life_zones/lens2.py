@@ -273,9 +273,6 @@ def get_lens2_data(
 
     out_ds = xr.Dataset()
     for field in fields:
-
-        print(f"Processing {field}...")
-
         files, _ = get_lens2_files(
             ensembles, field, first_year, last_year, ssp, frequency, component
         )
@@ -290,7 +287,9 @@ def get_lens2_data(
                     concat_dim="time",
                     parallel=True,
                     chunks={"time": time_chunk},
-                    preprocess=functools.partial(preprocess, data_vars=[field]),
+                    engine='h5netcdf',
+                    preprocess=functools.partial(preprocess, data_vars=[field],
+                                                 preprocess_latitudes=preprocess_latitudes),
                     decode_times=True
                 )
             )

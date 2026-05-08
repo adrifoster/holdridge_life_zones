@@ -389,7 +389,6 @@ def calculate_penman_monteith_pet(
 def get_holdridge_climate(
     ds: xr.Dataset,
     ds_hourly: xr.Dataset,
-    elevation: xr.DataArray,
     frost_temp_var: str = "TSA",
     frost_frequency: str = "hourly",
 ) -> xr.Dataset:
@@ -400,7 +399,6 @@ def get_holdridge_climate(
         ds (xr.Dataset): LENS dataset, including variables TSA, RAIN, SNOW, U10, RH,
             FLDS, FIRE, FSDS, FSR, PBOT, and PCO2
         ds_frost (xr.Dataset): dataset with variable to calculate frost days
-        elevation (xr.DataArray): elevation dataset [m]
         frost_temp_var (str, optional): variable used to calculate frost days on ds_frost
             dataset. Defaults to 'TSA'.
         frost_frequency (str, optional): Frequency of ds_frost dataset.
@@ -418,9 +416,8 @@ def get_holdridge_climate(
 
     tempC = ds.TSA - 273.15
 
-    # calculate biotemperature, sea-level temperature, and MAT
+    # calculate biotemperature and MAT
     biotemperature = calculate_biotemperature(tempC)
-    sealevel_temp = calculate_sealevel_biotemp(tempC, elevation)
     mean_annual_temp = calculate_annual_mean(tempC).to_dataset(name="tempC")
 
     # calculate annual precipitation
@@ -447,18 +444,14 @@ def get_holdridge_climate(
     pet_ratio = pet_annual / precipitation
     pet_ratio.name = "pet_ratio"
 
-    elevation.name = "elevation"
-
     out_dat = xr.merge(
         [
             frost_days,
             biotemperature,
-            sealevel_temp,
             pet_ratio,
             pet_annual,
             precipitation,
             mean_annual_temp,
-            elevation,
         ]
     )
 
@@ -487,6 +480,24 @@ def get_rolling_data(
     da_rolling = da_rolling.sel(year=slice(new_start, new_end))
 
     return da_rolling
+    
+def get_average_hlz_vars(lens_clim: xr.Dataset) -> xr.Dataset:
+    """Average bioclimatic values across an ensemble
+
+    Args:
+        lens_clim (xr.Dataset): input dataset
+
+    Returns:
+        xr.Dataset: output average dataset
+    """
+    
+    vars = ['biotemperature', 'precipitation', 'pet_ratio', 'frost_days', 'tempC']
+    average_dat = xr.Dataset()
+    for variable in vars:
+        average_dat[variable] = lens_clim[variable].mean(dim='ensemble')
+    average_dat['frost_free'] = get_frost_free(average_dat.frost_days)
+
+    return average_dat
 
 
 def bin_values(
