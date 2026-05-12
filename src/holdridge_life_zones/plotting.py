@@ -92,13 +92,17 @@ def choose_subplot_dimensions(num_plots: int) -> tuple[int, int]:
 
 def plot_multi_holdridge(das: list[xr.DataArray], titles: list[str],
                          cols: list[str], highlight_no_analog: bool=False,
-                         width=10, height=8):
+                         width=10, height=8, polar=False):
 
 
-    nrows = 2
-    ncols = 2
+    nrows = 3
+    ncols = 1
+    if polar:
+        proj = ccrs.NorthPolarStereo()
+    else:
+        proj=ccrs.Robinson()
     fig, axes = plt.subplots(nrows, ncols, figsize=(width, height),
-                            subplot_kw=dict(projection=ccrs.Robinson()),
+                            subplot_kw=dict(projection=proj),
                             layout='compressed')
     cmap = mplcolors.ListedColormap(cols)
     if nrows == 1:
@@ -122,7 +126,10 @@ def plot_multi_holdridge(das: list[xr.DataArray], titles: list[str],
             )
         axes[i].gridlines(draw_labels=False, dms=True, x_inline=False, y_inline=False,
                           alpha=0.5)
-        axes[i].set_extent([-180, 180, -60, 89], crs=ccrs.PlateCarree())
+        if polar:
+            axes[i].set_extent([-180, 180, 50, 89], crs=ccrs.PlateCarree())
+        else:
+            axes[i].set_extent([-180, 180, -60, 89], crs=ccrs.PlateCarree())
         
     for j in range(len(das), len(axes)):
         fig.delaxes(axes[j])
@@ -604,6 +611,19 @@ def plot_first_year(da):
     cbar = figure.colorbar(pcm, ax=ax, shrink=0.5, orientation="horizontal")
     cbar.set_label("First Year Exceeding 30ºC", size=12, fontweight="bold")
 
+def plot_classification_agreement(da):
+    
+    figure, ax = plt.subplots(1, 1, figsize=(7, 5),
+                          subplot_kw=dict(projection=ccrs.Robinson()),
+                          layout="compressed")
+    
+    pcm = map_function(ax, da, None, cmap='magma', vmin=0.0, vmax=1.0)
+    ax.gridlines(draw_labels=False, alpha=0.5)
+    ax.set_extent([-180, 180, -60, 89], crs=ccrs.PlateCarree())
+    cbar = figure.colorbar(pcm, ax=ax, shrink=0.5, orientation="horizontal")
+    cbar.set_label("Classification Agreement", size=12, fontweight="bold")
+
+
 def plot_climate_entropy(clim_entropy):
     
     figure, ax = plt.subplots(1, 1, figsize=(7, 5),
@@ -767,10 +787,10 @@ def scenario_land_prop_graph(prop_ssp, zones, exclude_zones):
     )
     
 def plot_boundary_migration(displacement_means, prop_means=None):
-    fig, ax1 = plt.subplots(figsize=(10, 5))
+    fig, ax1 = plt.subplots(figsize=(8, 5))
 
     ax1.plot(displacement_means['year'], displacement_means['mean'], c='k', 
-             label='mean')
+             label='ensemble mean', lw=2)
     ax1.fill_between(displacement_means['year'], displacement_means['p05'],
                      displacement_means['p95'], alpha=0.05, color='k',
                      label='5th-95th percentile')
@@ -778,7 +798,7 @@ def plot_boundary_migration(displacement_means, prop_means=None):
                      displacement_means['p25'],
                      displacement_means['p75'], alpha=0.3, color='k',
                      label='25th-75th percentile')
-    plt.grid(alpha=0.5)
+
     ax1.axhline(y=1,  color=(0, 120/255, 0), lw=1, linestyle='dashed')
     ax1.text(2055, 1.5, 'Slow species (1 km decade$^{-1}$)', fontsize=9)
     ax1.axhline(y=4, color="#205180", lw=1, linestyle='dashed')
@@ -787,8 +807,22 @@ def plot_boundary_migration(displacement_means, prop_means=None):
     ax1.text(1955, 10.5, 'Fast species (10 km decade$^{-1}$)', fontsize=9)
     ax1.set_xlim(1950, 2095)
     ax1.set_ylim(0, 30)
-    ax1.legend()
-    ax1.set_ylabel('Northern climate boundary\n migration speed (km decade$^{-1}$)')
+    
+    ax1.set_ylabel('Northern climate boundary\n migration speed (km decade$^{-1}$)', fontsize=11)
+    ax1.set_xlabel('Year', fontsize=11)
+    
+    
+    ax1.xaxis.set_minor_locator(plt.MultipleLocator(5))
+    ax1.yaxis.set_minor_locator(plt.MultipleLocator(2.5))
+    ax1.tick_params(axis='both', which='major', labelsize=10, direction='out')
+    ax1.tick_params(axis='both', which='minor', direction='out')
+    
+    ax1.spines['top'].set_visible(False)
+    ax1.spines['right'].set_visible(False)
+    
+    ax1.grid(alpha=0.3, linestyle='--', linewidth=0.5)
+    
+    ax1.legend(frameon=False, fontsize=10, loc='upper left')
     
     if prop_means is not None:
         ax2 = ax1.twinx()
@@ -807,6 +841,8 @@ def plot_boundary_migration(displacement_means, prop_means=None):
         ax2.tick_params(axis='y', labelcolor='#70A0CD')
         ax2.yaxis.set_major_formatter(plt.FuncFormatter(lambda x, _: f'{int(x)}%'))
         ax2.set_yticks(np.arange(0, 101, 20))
+        
+    plt.tight_layout()
         
 def plot_one_zone(ds, y1, y2, index, zone_name):
     
@@ -870,3 +906,31 @@ def plot_trend(da, label, units, cmap, vmin=None, vmax=None, mask=None):
             alpha=0.0,
             transform=ccrs.PlateCarree()
         )
+        
+def plot_prop_land_area_prob(years, mid_probs, high_probs):
+
+    fig, ax1 = plt.subplots(figsize=(7, 5))
+    
+    ax1.plot(years, mid_probs, c="#70A0CD", lw=2,
+             label='Moderate (0.2–0.6) probability')
+    
+    ax1.plot(years, high_probs, c="#C47900", lw=2,
+             label='High (>0.8) probability')
+    
+    ax1.set_xlim(2000, 2100)
+    ax1.set_ylim(0, 40)
+    ax1.set_xlabel('Year', fontsize=11)
+    ax1.set_ylabel('Proportion of Land Area\n (excluding Antarctica) (%)', fontsize=11)
+    
+    ax1.xaxis.set_minor_locator(plt.MultipleLocator(5))
+    ax1.yaxis.set_minor_locator(plt.MultipleLocator(2.5))
+    ax1.tick_params(axis='both', which='major', labelsize=10, direction='out')
+    ax1.tick_params(axis='both', which='minor', direction='out')
+    
+    ax1.spines['top'].set_visible(False)
+    ax1.spines['right'].set_visible(False)
+    
+    ax1.grid(alpha=0.3, linestyle='--', linewidth=0.5)
+    
+    ax1.legend(frameon=False, fontsize=10, loc='upper left')
+    plt.tight_layout()

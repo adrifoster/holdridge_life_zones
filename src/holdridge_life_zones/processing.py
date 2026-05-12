@@ -396,10 +396,11 @@ def last_persistent_zone_metrics(da, min_years=10):
             
             # final persistence
             final_idx = idxs[-1]
+            first_idx = idxs[0]
 
             # metrics
             final_zone[i, j] = vals[final_idx]
-            first_year[i, j] = years[ starts[final_idx] ]
+            first_year[i, j] = years[ starts[first_idx] ]
             n_changes[i, j]  = np.sum(idxs < final_idx)  # number of zone shifts before final run
 
     return (
@@ -1386,14 +1387,14 @@ def format_coordinates(lat, lon):
 
     return f"{lat_val:.2f}°{lat_dir}, {lon_val:.2f}°{lon_dir}"
 
-def get_site_das(sites, names, plumber_sites, ds):
+def get_site_das(sites, names, plumber_sites, da):
     da_list = []
     name_list = []
     for i, site in enumerate(sites):
         sub_df = plumber_sites[plumber_sites.Site == site]
         site_lat = sub_df.Lat.values[0]
         site_lon = sub_df.Lon.values[0] % 360
-        da_list.append(ds.collapsed_int.sel(lat=site_lat, method='nearest').sel(lon=site_lon, method='nearest'))
+        da_list.append(da.sel(lat=site_lat, method='nearest').sel(lon=site_lon, method='nearest'))
         name_list.append(f"{names[i]} ({format_coordinates(site_lat, site_lon)})")
 
     return da_list, name_list
@@ -1552,6 +1553,21 @@ def get_mask(da, zone1, zone2=None, y1=2000, y2=2095):
         return (da_y2 != zone1) & mask_y1
     else:
         return (da_y2 == zone2) & mask_y1
+        
+def get_total_avoiable(da_high, da_low, y1, y2, area):
+    da_high_y1 = da_high.sel(year=y1)
+    da_high_y2 = da_high.sel(year=y2)
+    shifted_high = (da_high_y1 != da_high_y2)
+
+    da_low_y1 = da_low.sel(year=y1)
+    da_low_y2 = da_low.sel(year=y2)
+    shifted_low = (da_low_y1 != da_low_y2)
+
+    avoidable = shifted_high & ~shifted_low
+    
+    area_high = (shifted_high * area).sum(dim=['lat', 'lon']).values
+    area_avoided = (avoidable * area).sum(dim=['lat', 'lon']).values
+    return area_avoided/area_high*100
 
 def get_percent_avoided(da_high, da_low, zone1, area, zone2=None):
     shifted_high = get_mask(da_high, zone1, zone2, 2000, 2095)
@@ -1584,3 +1600,23 @@ def get_percent_avoided(da_high, da_low, zone1, area, zone2=None):
     df['perc_stable'] = df.area_stable/df.area_zone_2000*100
 
     return df
+
+def get_prob_areas(prob_da, land_weight, total_land_area):
+    
+    mask_mod = xr.where((prob_da >= 0.2) & (prob_da <= 0.6), 1, 0)
+    land_weighted_mod = mask_mod*land_weight
+    prop_mod = (land_weighted_mod.sum(dim=['lat', 'lon'])/total_land_area)*100.0
+
+    mask_high = xr.where(prob_da > 0.8, 1, 0)
+    land_weighted_high = mask_high*land_weight
+    prop_high = (land_weighted_high.sum(dim=['lat', 'lon'])/total_land_area)*100.0
+
+    return prop_mod.values, prop_high.values
+
+def get_avoidable_df(da_high, da_low, collapsed_zones, land_weight):
+    dats = []
+    for i, zone in enumerate(collapsed_zones):
+        df = get_percent_avoided(da_high, da_low, i, land_weight)
+        df['zone'] = zone
+        dats.append(df)
+    return pd.concat(dats)
