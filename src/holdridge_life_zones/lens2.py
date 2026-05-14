@@ -64,11 +64,19 @@ def get_variable_files(
     freq_tape = freq_cfg["tape"]
     freq_dir = freq_cfg["dir"]
     base_dir = get_top_dir(ssp)
-
+    
     # determine field directory structure
     if ssp == "BSSP245" and not historical:
         # future BSSP245 is stored in a per-ensemble directory
         ensemble_dir = f"b.e21.BSSP245smbb.f09_g17.{ensemble_member}"
+        top_dir = os.path.join(base_dir, ensemble_dir, component, "proc/tseries")
+        field_dir = os.path.join(top_dir, freq_dir)
+    elif ssp == 'BSSP126':
+        ensemble_dir = f"b.e21.BSSP126cmip6.f09_g17.CMIP6-SSP1-2.6.{ensemble_member}"
+        top_dir = os.path.join(base_dir, ensemble_dir, component, "proc/tseries")
+        field_dir = os.path.join(top_dir, freq_dir)
+    elif ssp == 'BHIST':
+        ensemble_dir = f"b.e21.BHIST.f09_g17.CMIP6-historical.{ensemble_member}"
         top_dir = os.path.join(base_dir, ensemble_dir, component, "proc/tseries")
         field_dir = os.path.join(top_dir, freq_dir)
     else:
@@ -76,11 +84,14 @@ def get_variable_files(
         top_dir = os.path.join(base_dir, component, "proc/tseries")
         field_dir = os.path.join(top_dir, freq_dir, field)
 
-    # determine run type (historical vs future)
-    run_type = "BHIST" if historical else ssp
+    if ssp in ['BHIST', 'BSSP126']:
+        pattern = f"b.e21.{ssp}*.{freq_tape}.{field}.*"
+    else:
+        # determine run type (historical vs future)
+        run_type = "BHIST" if historical else ssp
 
-    # build glob pattern
-    pattern = f"b.e21.{run_type}*.f09_g17.{ensemble_member}*.{freq_tape}.{field}.*"
+        # build glob pattern
+        pattern = f"b.e21.{run_type}*.f09_g17.{ensemble_member}*.{freq_tape}.{field}.*"
 
     # find files
     search_path = os.path.join(field_dir, pattern)
@@ -169,7 +180,6 @@ def get_lens2_files(
         file_paths = {}
 
         for year in years:
-
             needs_new_dict = not file_paths or year == _YEAR_SSP_FIRST
             if needs_new_dict:
 
@@ -177,9 +187,12 @@ def get_lens2_files(
                 historical = year < _YEAR_SSP_FIRST
 
                 # special rules around historical requests with non-370 SSPs
-                if historical and ssp != "BSSP370":
+                if historical and ssp != "BSSP370" and ssp!='BSSP126':
                     mapped_ensemble = get_hist_member(ssp, ensemble_member)
                     scenario = "BSSP370"
+                elif historical and ssp == 'BSSP126':
+                    mapped_ensemble = get_hist_member(ssp, ensemble_member)
+                    scenario = 'BHIST'
                 else:
                     mapped_ensemble = ensemble_member
                     scenario = ssp
@@ -302,8 +315,9 @@ def get_lens2_data(
         tmp = preprocess_lats(tmp_raw)
     else:
         tmp = tmp_raw
-    for variable in ["area", "landfrac", "landmask"]:
-        out_ds[variable] = tmp[variable]
+    if component == 'lnd':
+        for variable in ["area", "landfrac", "landmask"]:
+            out_ds[variable] = tmp[variable]
 
     if frequency == "monthly":
         t_start = f"{first_year}-01-01"

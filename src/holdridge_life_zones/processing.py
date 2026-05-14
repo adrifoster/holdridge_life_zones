@@ -1567,7 +1567,7 @@ def get_total_avoiable(da_high, da_low, y1, y2, area):
     
     area_high = (shifted_high * area).sum(dim=['lat', 'lon']).values
     area_avoided = (avoidable * area).sum(dim=['lat', 'lon']).values
-    return area_avoided/area_high*100
+    return avoidable, area_avoided/area_high*100
 
 def get_percent_avoided(da_high, da_low, zone1, area, zone2=None):
     shifted_high = get_mask(da_high, zone1, zone2, 2000, 2095)
@@ -1594,7 +1594,8 @@ def get_percent_avoided(da_high, da_low, zone1, area, zone2=None):
         'area_unexpected': area_unexpected,
         'area_stable': area_stable,
     })
-    df['perc_avoidable'] = df.area_avoided/df.area_high*100
+    #df['perc_avoidable'] = df.area_avoided/df.area_high*100
+    df['perc_avoidable'] = df.area_avoided/df.area_zone_2000*100
     df['perc_committed'] = df.area_committed/df.area_zone_2000*100
     df['perc_unexpected'] = df.area_unexpected/df.area_zone_2000*100
     df['perc_stable'] = df.area_stable/df.area_zone_2000*100

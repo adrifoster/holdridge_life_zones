@@ -934,3 +934,46 @@ def plot_prop_land_area_prob(years, mid_probs, high_probs):
     
     ax1.legend(frameon=False, fontsize=10, loc='upper left')
     plt.tight_layout()
+    
+    
+def create_legend(collapsed_zones, collapsed_cols, ncols):
+    
+    life_zones = [(f"{z}", c) for z, c in zip(list(collapsed_zones), list(collapsed_cols))]
+    nrows = -(-len(life_zones) // ncols)
+    
+    swatch_size = 0.22   # square swatch size in inches
+    row_h = 0.23         # vertical spacing between rows
+    col_w = 2.5          # width per column in inches
+    left_pad = 0.1       # left margin
+    
+    fig_w = ncols * col_w
+    fig_h = nrows * row_h + 0.3
+    
+    fig, ax = plt.subplots(figsize=(fig_w, fig_h))
+    ax.set_xlim(0, fig_w)
+    ax.set_ylim(0, fig_h)
+    ax.axis("off")
+    
+    # "Life Zone" header
+    ax.text(0.05, fig_h - 0.01, "Life Zone",
+            fontsize=12,  fontweight="bold", va="top")
+    
+    for i, (name, color) in enumerate(life_zones):
+        col = i // nrows
+        row = i % nrows
+    
+        x = col * col_w + left_pad
+        y = fig_h - 0.35 - row * row_h  # top-down
+    
+        # Square swatch
+        rect = mpatches.FancyBboxPatch(
+            (x, y - swatch_size / 2), swatch_size, swatch_size,
+            boxstyle="square,pad=0",
+            facecolor=color, edgecolor="black", linewidth=0.4
+        )
+        ax.add_patch(rect)
+    
+        # Label to the right
+        ax.text(x + swatch_size + 0.08, y,
+                name, va="center", ha="left",
+                fontsize=9)
