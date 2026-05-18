@@ -3,6 +3,7 @@
 import xarray as xr
 import pandas as pd
 import numpy as np
+import string
 import math
 import seaborn as sns
 import matplotlib
@@ -19,11 +20,12 @@ from matplotlib.colors import ListedColormap, BoundaryNorm
 _YEAR_PALETTE_2 = {
     "2000": (150/255, 150/255, 150/255), #"#000000", 
     "2050": "#70A0CD", 
-    "2100": "#C47900"  
+    "2095": "#C47900"  
 }
 
 _IPCC_PALETTE = {
     "contemporary": "#B2B2B2",
+    "SSP1-2.6": "#70A0CD", 
     "SSP2-4.5": '#f7941a',
     "SSP3-7.0": "#E71D25",
     "SSP5-8.5": "#951B1E",
@@ -133,15 +135,60 @@ def plot_multi_holdridge(das: list[xr.DataArray], titles: list[str],
         
     for j in range(len(das), len(axes)):
         fig.delaxes(axes[j])
+        
+def plot_holdridge(da: xr.DataArray, cols: list[str],
+                   highlight_no_analog: bool=False,
+                   width=10, height=8, polar=False, ext=None):
+
+
+    if polar:
+        proj = ccrs.NorthPolarStereo()
+    else:
+        proj=ccrs.Robinson()
     
+    fig, ax = plt.subplots(1, 1, figsize=(width, height),
+                            subplot_kw=dict(projection=proj),
+                            layout='compressed')
+    cmap = mplcolors.ListedColormap(cols)
+    
+
+    map_function(ax, da, None, cmap=cmap, vmin=-0.5, vmax=len(cols)-0.5)
+        
+    if highlight_no_analog:
+        mask = da.where(da >= 13)
+        ax.contourf(
+            da.lon, da.lat, mask,
+            1,
+            hatches=['...'], 
+            colors='none',
+            alpha=0,
+            transform=ccrs.PlateCarree()
+            )
+    
+    ax.gridlines(draw_labels=False, dms=True, x_inline=False, y_inline=False,
+                        alpha=0.5)
+    if polar:
+        ax.set_extent([-180, 180, 50, 89], crs=ccrs.PlateCarree())
+    else:
+        if ext is None:
+            ax.set_extent([-180, 180, -60, 89], crs=ccrs.PlateCarree())
+        else:
+            ax.set_extent(ext, crs=ccrs.PlateCarree())
+         
 def plot_land_area_change(df_summary: pd.DataFrame, df_diff: pd.DataFrame,
                                          zones: list[str], exclude_zones: list[str]):
     
     year_map = {
         'contemporary': '2000',
         'mid-century': '2050',
-        'future': '2100'
+        'future': '2095'
     }
+    
+    zone_names = zones.copy()
+    zone_names[zone_names == 'polar desert'] = 'arctic & alpine \ndesert'
+    
+    df_summary['zone_name'] = df_summary['zone_name'].replace({'polar desert': 'arctic & alpine \ndesert'})
+    df_diff['zone_name'] = df_diff['zone_name'].replace({'polar desert': 'arctic & alpine \ndesert'})
     
     df_summary = df_summary[df_summary.zone_name != 'boreal desert'].copy()
     df_diff = df_diff[df_diff.zone_name != 'boreal desert'].copy()
@@ -151,7 +198,7 @@ def plot_land_area_change(df_summary: pd.DataFrame, df_diff: pd.DataFrame,
     df_prop = df_diff.melt(id_vars=['zone_name'],
                            value_vars=['prop_midcentury', 'prop_future'],
                            var_name='period', value_name='prop_change')
-    df_prop['period'] = df_prop['period'].map({'prop_midcentury': '2050', 'prop_future': '2100'})
+    df_prop['period'] = df_prop['period'].map({'prop_midcentury': '2050', 'prop_future': '2095'})
     df_prop_filtered = df_prop[~df_prop['zone_name'].isin(exclude_zones)]
     
     _, (ax1, ax2) = plt.subplots(2, 1, figsize=(9, 8), sharex=True)
@@ -159,8 +206,8 @@ def plot_land_area_change(df_summary: pd.DataFrame, df_diff: pd.DataFrame,
         data=df_summary,
         x='zone_name',
         y='mean',
-        order=[zone for zone in zones if zone in df_summary['zone_name'].values],
-        hue_order=['2000', '2050', '2100'],
+        order=[zone for zone in zone_names if zone in df_summary['zone_name'].values],
+        hue_order=['2000', '2050', '2095'],
         palette=_YEAR_PALETTE_2,
         ax=ax1,
         hue='period',
@@ -178,15 +225,15 @@ def plot_land_area_change(df_summary: pd.DataFrame, df_diff: pd.DataFrame,
                 fmt='none', ecolor='k', elinewidth=1.5, capsize=2
             )
             
-    ax1.set_ylabel("Total Land Area (km$^2$ x10$^6$)")
-    ax1.set_xlabel('')
+    ax1.set_ylabel("Total Land Area (km$^2$ x10$^6$)", fontsize=11)
+    ax1.set_xlabel(None)
     
     sns.boxplot(
         data=df_prop_filtered,
         x='zone_name',
         y='prop_change',
         hue='period',
-        order=[zone for zone in zones if zone in df_prop_filtered['zone_name'].values],
+        order=[zone for zone in zone_names if zone in df_prop_filtered['zone_name'].values],
         palette=_YEAR_PALETTE_2,
         ax=ax2,
         fliersize=0,
@@ -198,7 +245,7 @@ def plot_land_area_change(df_summary: pd.DataFrame, df_diff: pd.DataFrame,
         x='zone_name',
         y='prop_change',
         hue='period',
-        order=[zone for zone in zones if zone in df_prop_filtered['zone_name'].values],
+        order=[zone for zone in zone_names if zone in df_prop_filtered['zone_name'].values],
         palette=_YEAR_PALETTE_2,
         ax=ax2,
         dodge=True,
@@ -207,7 +254,7 @@ def plot_land_area_change(df_summary: pd.DataFrame, df_diff: pd.DataFrame,
         legend=False
     )
     ax2.axhline(0, color='black', lw=1, linestyle='dashed')
-    ax2.set_ylabel('Proportion Land Area Change \n from 2000 (%)')
+    ax2.set_ylabel('Proportion Land Area Change \n from 2000 (%)', fontsize=11)
     ax2.set_xlabel(None)
 
     plt.xticks(rotation=45, ha="right")
@@ -215,7 +262,19 @@ def plot_land_area_change(df_summary: pd.DataFrame, df_diff: pd.DataFrame,
                bbox_to_anchor=(1.1, -0.25),
                title="Year",
                title_fontsize=12,
+               frameon=False,
                fontsize=10)
+    
+    for ax in (ax1, ax2):
+        ax.tick_params(axis='both', which='major', labelsize=10, direction='out')
+        ax.tick_params(axis='both', which='minor', direction='out')
+        ax.spines['top'].set_visible(False)
+        ax.spines['right'].set_visible(False)
+        ax.grid(alpha=0.3, linestyle='--', linewidth=0.5)
+        
+    ax1.yaxis.set_minor_locator(plt.MultipleLocator(1))
+    ax2.yaxis.set_minor_locator(plt.MultipleLocator(5))
+    
     plt.subplots_adjust(
         right=0.82,   
         hspace=0.12,  
@@ -223,6 +282,8 @@ def plot_land_area_change(df_summary: pd.DataFrame, df_diff: pd.DataFrame,
     )
     
 def plot_persistent_zone_changes(da, decades, nrow=3, ncol=2):
+    
+    num_to_alpha = dict(enumerate(string.ascii_lowercase, 1))
 
     # color bar
     bounds = [0, 0.1, 0.2, 0.4, 0.6, 0.8, 1.0]
@@ -244,7 +305,8 @@ def plot_persistent_zone_changes(da, decades, nrow=3, ncol=2):
     axes = axes.flatten()
 
     for i, decade in enumerate(decades):
-        pcm = map_function(axes[i], da.sel(year=decade), f"By {decade}", cmap=custom_cmap, norm=norm)
+        decade_name = decade if decade != 2100 else 2095
+        pcm = map_function(axes[i], da.sel(year=decade), f"{num_to_alpha[i+1]}) by {decade_name}", cmap=custom_cmap, norm=norm)
         
         axes[i].gridlines(draw_labels=False, dms=True, x_inline=False, y_inline=False,
                           alpha=0.5)
@@ -566,6 +628,28 @@ def plot_climate_classification(classification, mask):
     patches = [mpatches.Patch(color=colors[i], label=labels[i]) for i in range(4)]
     plt.legend(handles=patches, bbox_to_anchor=(1.05, 1), loc='upper left', borderaxespad=0.)
     
+def plot_avoidables(classification_das, titles):
+    
+    colors = ["#B5B2B2", '#951B1E', "#277AC8", "#55f072"]
+    custom_cmap = ListedColormap(colors)
+    
+    figure, axes = plt.subplots(2, 1, figsize=(10, 5),
+                          subplot_kw=dict(projection=ccrs.Robinson()),
+                          layout="compressed")
+    axes = axes.flatten()
+    for i, ax in enumerate(axes):
+        pcm = map_function(ax, classification_das[i], titles[i], cmap=custom_cmap, vmin=0.0, vmax=3)
+        ax.gridlines(draw_labels=False, alpha=0.5)
+        ax.set_extent([-180, 180, -60, 89], crs=ccrs.PlateCarree())
+    labels = {
+        0: 'Stable',
+        1: 'Committed',
+        2: 'Avoidable',
+        3: 'Unexpected'
+    }
+    patches = [mpatches.Patch(color=colors[i], label=labels[i]) for i in range(4)]
+    plt.legend(handles=patches, bbox_to_anchor=(1.05, 1.0), loc='upper left', borderaxespad=0.)
+    
     
 def plot_year_of_emergence(da, cmap, mask):
     
@@ -679,19 +763,23 @@ def scenario_land_df_graph(df_summary, zones):
     
     df_summary = df_summary[df_summary.zone_name != 'boreal desert'].copy()
 
-    df_2050 = df_summary[df_summary.period.isin(['contemporary', 'mid-century'])]
-    df_2100 = df_summary[df_summary.period.isin(['contemporary', 'future'])]
+    df_summary['zone_name'] = df_summary['zone_name'].replace({'polar desert': 'arctic & alpine \ndesert'})
+    df_2050 = df_summary[df_summary.period.isin(['contemporary', 'mid-century'])].copy()
+    df_2100 = df_summary[df_summary.period.isin(['contemporary', 'future'])].copy()
     dfs = [df_2050, df_2100]
-    years = [2050, 2100]
+    years = [2050, 2095]
+    
+    zone_names = zones.copy()
+    zone_names[zone_names == 'polar desert'] = 'arctic & alpine \ndesert'
 
     _, axes = plt.subplots(2, 1, figsize=(9, 8), sharex=True)
     axes = axes.flatten()
     for i, ax in enumerate(axes):
         sns.barplot(
-            data=dfs[i],
+            data=dfs[i].reset_index(drop=True),
             x='zone_name',
             y='mean',
-            order=[zone for zone in zones if zone in df_summary['zone_name'].values],
+            order=[zone for zone in zone_names if zone in df_summary['zone_name'].values],
             palette=_IPCC_PALETTE,
             ax=ax,
             legend=(i == 1),
@@ -709,9 +797,16 @@ def scenario_land_df_graph(df_summary, zones):
                     x=x, y=y, yerr=np.array([[lower], [upper]]),
                     fmt='none', ecolor='k', elinewidth=1.5, capsize=2
                 )
-        ax.set_ylabel("Total Land Area (km$^2$ x10$^6$)")
-        ax.set_xlabel('')
+        ax.set_ylabel("Total Land Area (km$^2$ x10$^6$)", fontsize=11)
+        ax.set_xlabel(None)
         ax.set_title(f"Year {years[i]}")
+        ax.tick_params(axis='both', which='major', labelsize=10, direction='out')
+        ax.tick_params(axis='both', which='minor', direction='out')
+        ax.spines['top'].set_visible(False)
+        ax.spines['right'].set_visible(False)
+        ax.grid(alpha=0.3, linestyle='--', linewidth=0.5)
+        ax.yaxis.set_minor_locator(plt.MultipleLocator(1))
+        
     plt.xticks(rotation=45, ha="right")
     axes[1].legend(
         loc='upper left',
@@ -719,7 +814,7 @@ def scenario_land_df_graph(df_summary, zones):
         title="Scenario",
         title_fontsize=11,
         fontsize=10,
-        frameon=True,
+        frameon=False,
     )
     plt.subplots_adjust(
         right=0.82,   
@@ -727,13 +822,19 @@ def scenario_land_df_graph(df_summary, zones):
         bottom=0.18, 
     )
     
+    
 def scenario_land_prop_graph(prop_ssp, zones, exclude_zones):
 
     prop_ssp = prop_ssp[~prop_ssp['zone_name'].isin(exclude_zones)].copy()
+    prop_ssp['zone_name'] = prop_ssp['zone_name'].replace({'polar desert': 'arctic & alpine \ndesert'})
+    
     df_2050 = prop_ssp[prop_ssp.period == 'mid-century']
     df_2100 = prop_ssp[prop_ssp.period == 'future']
     dfs = [df_2050, df_2100]
-    years = [2050, 2100]
+    years = [2050, 2095]
+    
+    zone_names = zones.copy()
+    zone_names[zone_names == 'polar desert'] = 'arctic & alpine \ndesert'
 
     _, axes = plt.subplots(2, 1, figsize=(9, 8), sharex=True)
     axes = axes.flatten()
@@ -745,7 +846,7 @@ def scenario_land_prop_graph(prop_ssp, zones, exclude_zones):
             x='zone_name',
             y='prop_change',
             hue='SSP',
-            order=[zone for zone in zones if zone in dfs[i]['zone_name'].values],
+            order=[zone for zone in zone_names if zone in dfs[i]['zone_name'].values],
             palette=_IPCC_PALETTE,
             ax=ax,
             fliersize=0,
@@ -758,7 +859,7 @@ def scenario_land_prop_graph(prop_ssp, zones, exclude_zones):
             x='zone_name',
             y='prop_change',
             hue='SSP',
-            order=[zone for zone in zones if zone in dfs[i]['zone_name'].values],
+            order=[zone for zone in zone_names if zone in dfs[i]['zone_name'].values],
             palette=_IPCC_PALETTE,
             ax=ax,
             dodge=True,
@@ -767,9 +868,15 @@ def scenario_land_prop_graph(prop_ssp, zones, exclude_zones):
             legend=False,
         )
         ax.axhline(0, color='black', lw=1, linestyle='dashed')
-        ax.set_ylabel('Proportion Land Area Change \n from 2000 (%)')
+        ax.set_ylabel('Proportion Land Area Change \n from 2000 (%)', fontsize=11)
         ax.set_xlabel(None)
         ax.set_title(f"Year {years[i]}")
+        ax.tick_params(axis='both', which='major', labelsize=10, direction='out')
+        ax.tick_params(axis='both', which='minor', direction='out')
+        ax.spines['top'].set_visible(False)
+        ax.spines['right'].set_visible(False)
+        ax.grid(alpha=0.3, linestyle='--', linewidth=0.5)
+        ax.yaxis.set_minor_locator(plt.MultipleLocator(5))
 
     plt.xticks(rotation=45, ha="right")
     axes[1].legend(
@@ -778,7 +885,7 @@ def scenario_land_prop_graph(prop_ssp, zones, exclude_zones):
         title="Scenario",
         title_fontsize=11,
         fontsize=10,
-        frameon=True,
+        frameon=False,
     )
     plt.subplots_adjust(
         right=0.82,   
@@ -786,62 +893,47 @@ def scenario_land_prop_graph(prop_ssp, zones, exclude_zones):
         bottom=0.18, 
     )
     
-def plot_boundary_migration(displacement_means, prop_means=None):
-    fig, ax1 = plt.subplots(figsize=(8, 5))
-
-    ax1.plot(displacement_means['year'], displacement_means['mean'], c='k', 
+def plot_boundary_migration(displacement_means):
+    
+    fig, ax = plt.subplots(figsize=(8, 5))
+    
+    # plot data
+    ax.plot(displacement_means['year'], displacement_means['mean'], c='k', 
              label='ensemble mean', lw=2)
-    ax1.fill_between(displacement_means['year'], displacement_means['p05'],
+    ax.fill_between(displacement_means['year'], displacement_means['p05'],
                      displacement_means['p95'], alpha=0.05, color='k',
                      label='5th-95th percentile')
-    ax1.fill_between(displacement_means['year'],
+    ax.fill_between(displacement_means['year'],
                      displacement_means['p25'],
                      displacement_means['p75'], alpha=0.3, color='k',
                      label='25th-75th percentile')
 
-    ax1.axhline(y=1,  color=(0, 120/255, 0), lw=1, linestyle='dashed')
-    ax1.text(2055, 1.5, 'Slow species (1 km decade$^{-1}$)', fontsize=9)
-    ax1.axhline(y=4, color="#205180", lw=1, linestyle='dashed')
-    ax1.text(1952, 5, 'c. 2022 white spruce migration \n (4 km decade$^{-1}$)', fontsize=9)
-    ax1.axhline(y=10, color=(149/255, 27/255, 30/255), lw=1, linestyle='dashed')
-    ax1.text(1955, 10.5, 'Fast species (10 km decade$^{-1}$)', fontsize=9)
-    ax1.set_xlim(1950, 2095)
-    ax1.set_ylim(0, 30)
+    # horizontal lines
+    ax.axhline(y=1,  color=(0, 120/255, 0), lw=1, linestyle='dashed')
+    ax.text(2055, 1.5, 'Slow species (1 km decade$^{-1}$)', fontsize=9)
+    ax.axhline(y=4, color="#205180", lw=1, linestyle='dashed')
+    ax.text(1952, 5, 'c. 2022 white spruce migration \n (4 km decade$^{-1}$)', fontsize=9)
+    ax.axhline(y=10, color=(149/255, 27/255, 30/255), lw=1, linestyle='dashed')
+    ax.text(1955, 10.5, 'Fast species (10 km decade$^{-1}$)', fontsize=9)
+    ax.set_xlim(1950, 2095)
+    ax.set_ylim(0, 30)
     
-    ax1.set_ylabel('Northern climate boundary\n migration speed (km decade$^{-1}$)', fontsize=11)
-    ax1.set_xlabel('Year', fontsize=11)
+    # labels
+    ax.set_ylabel('Northern climate boundary\n migration speed (km decade$^{-1}$)', fontsize=11)
+    ax.set_xlabel('Year', fontsize=11)
     
+    # plot stuff
+    ax.xaxis.set_minor_locator(plt.MultipleLocator(5))
+    ax.yaxis.set_minor_locator(plt.MultipleLocator(2.5))
+    ax.tick_params(axis='both', which='major', labelsize=10, direction='out')
+    ax.tick_params(axis='both', which='minor', direction='out')
+    ax.spines['top'].set_visible(False)
+    ax.spines['right'].set_visible(False)
+    ax.grid(alpha=0.3, linestyle='--', linewidth=0.5)
     
-    ax1.xaxis.set_minor_locator(plt.MultipleLocator(5))
-    ax1.yaxis.set_minor_locator(plt.MultipleLocator(2.5))
-    ax1.tick_params(axis='both', which='major', labelsize=10, direction='out')
-    ax1.tick_params(axis='both', which='minor', direction='out')
+    # legend
+    ax.legend(frameon=False, fontsize=10, loc='upper left')
     
-    ax1.spines['top'].set_visible(False)
-    ax1.spines['right'].set_visible(False)
-    
-    ax1.grid(alpha=0.3, linestyle='--', linewidth=0.5)
-    
-    ax1.legend(frameon=False, fontsize=10, loc='upper left')
-    
-    if prop_means is not None:
-        ax2 = ax1.twinx()
-        ax2.plot(prop_means['year'], prop_means['mean'], c="#70A0CD", label='mean')
-        ax2.fill_between(prop_means['year'],
-                         prop_means['p05'], prop_means['p95'],
-                          alpha=0.05, color="#70A0CD",
-                          label='5th-95th percentile')
-        ax2.fill_between(prop_means['year'],
-                          prop_means['p25'], prop_means['p75'],
-                          alpha=0.3, color="#70A0CD",
-                          label='25th-75th percentile')
-        ax2.set_ylim(0, 120)
-        
-        ax2.set_ylabel('Proportion of North American\n boreal forest climate zone\n remaining', color="#70A0CD")
-        ax2.tick_params(axis='y', labelcolor='#70A0CD')
-        ax2.yaxis.set_major_formatter(plt.FuncFormatter(lambda x, _: f'{int(x)}%'))
-        ax2.set_yticks(np.arange(0, 101, 20))
-        
     plt.tight_layout()
         
 def plot_one_zone(ds, y1, y2, index, zone_name):
@@ -977,3 +1069,121 @@ def create_legend(collapsed_zones, collapsed_cols, ncols):
         ax.text(x + swatch_size + 0.08, y,
                 name, va="center", ha="left",
                 fontsize=9)
+                
+def plot_avoidable_bargraph(df):
+    
+    df = df[df.zone != 'boreal desert'].copy() 
+    
+    ssps = df['SSP'].unique()
+    zones = df['zone'].unique()
+    n_zones = len(zones)
+    n_ssps = len(ssps)
+    bar_width = 0.8 / n_ssps
+    x = np.arange(n_zones)
+    
+    fig, ax = plt.subplots(figsize=(12, 5))
+    
+    for i, ssp in enumerate(ssps):
+        subset = df[df['SSP'] == ssp]
+        subset = subset.set_index('zone').reindex(zones)
+        offset = (i - n_ssps / 2 + 0.5) * bar_width
+        ax.bar(x + offset, subset['perc_avoidable'], width=bar_width,
+               color=_IPCC_PALETTE.get(ssp, '#888'), label=ssp, zorder=3)
+    
+    ax.xaxis.set_minor_locator(plt.MultipleLocator(5))
+    ax.yaxis.set_minor_locator(plt.MultipleLocator(2.5))
+    ax.set_xticks(x)
+    ax.set_xticklabels(zones, rotation=30, ha='right', fontsize=10)
+    ax.tick_params(axis='both', which='major', labelsize=10, direction='out')
+    ax.tick_params(axis='both', which='minor', direction='out')
+    ax.set_ylabel('Avoidable area (%)', fontsize=11)
+    #ax.set_ylim(0, 100)
+    ax.yaxis.grid(alpha=0.3, linestyle='--', linewidth=0.5)
+    ax.set_axisbelow(True)
+    ax.spines['top'].set_visible(False)
+    ax.spines['right'].set_visible(False)
+    
+    legend_patches = [mpatches.Patch(color=_IPCC_PALETTE.get(s, '#888'), label=s) for s in ssps]
+    ax.legend(handles=legend_patches, frameon=False, fontsize=10, loc='upper left')
+    plt.tight_layout()
+    
+
+def plot_avoidables_3way(classification_da, title):
+    
+    # colors = [
+    #     "#B5B2B2",  # 0: stable
+    #     "#277AC8",  # 1: ssp3_only   (fully avoidable)
+    #     "#f39c12",  # 2: ssp23_only  (partially avoidable)
+    #     "#951B1E",  # 3: committed
+    #     "#d6eaf8",  # 4: other
+    # ]
+    
+    colors = [
+        "#B5B2B2",  # 0: stable
+        "#951B1E",  # 1: ssp3_only   (fully avoidable)
+        "#f39c12",  # 2: ssp23_only  (partially avoidable)
+        "#277AC8",  # 3: ssp126 and others
+        "#d6eaf8",  # 4: other
+    ]
+    custom_cmap = ListedColormap(colors)
+    
+    figure, ax = plt.subplots(1, 1, figsize=(12, 5),
+                              subplot_kw=dict(projection=ccrs.Robinson()),
+                              layout="compressed")
+
+    map_function(ax, classification_da, title, cmap=custom_cmap, vmin=-0.5, vmax=4.5)
+    ax.gridlines(draw_labels=False, alpha=0.5)
+    ax.set_extent([-180, 180, -60, 89], crs=ccrs.PlateCarree())
+
+    labels = {
+        0: 'stable',
+        1: 'SSP3-7.0 only',
+        2: 'SSP2-4.5 & SSP3-7.0',
+        3: 'SSP1-2.6, SSP2-4.5, \n& SSP3-7.0',
+        4: 'other',
+    }
+    patches = [mpatches.Patch(color=colors[i], label=labels[i]) for i in [3, 2, 1, 0, 4]]
+    figure.legend(handles=patches, bbox_to_anchor=(1.01, 0.5),
+                  loc='center left', borderaxespad=0., frameon=True)
+
+    return figure, ax
+    
+def plot_avoidance_bars(df):
+    
+    df = df[df.zone != 'boreal desert']
+
+    colors = ["#277AC8", "#f39c12", "#951B1E"]
+    
+    fig, ax = plt.subplots(figsize=(10, 5))
+    x = np.arange(len(df))
+    width = 0.7
+
+    min_pct = 3
+    
+    bars1 = ax.bar(x, df['perc_comitted'], width, label='SSP1-2.6', color=colors[0])
+    bars2 = ax.bar(x, df['perc_ssp23'], width, label='SSP2-4.5', color=colors[1], bottom=df['perc_comitted'])
+    bars3 = ax.bar(x, df['perc_ssp3'], width, label='SSP3-7.0', color=colors[2], bottom=(df['perc_comitted'] + df['perc_ssp23']))
+
+    for i, (v1, v2, v3) in enumerate(zip(df['perc_comitted'], df['perc_ssp23'], df['perc_ssp3'])):
+        if v1 >= min_pct:
+            ax.text(x[i], v1 / 2, f'{v1:.0f}%', ha='center', va='center', fontsize=8, color='white', fontweight='bold')
+        if v2 >= min_pct:
+            ax.text(x[i], v1 + v2 / 2, f'{(v1 + v2):.0f}%', ha='center', va='center', fontsize=8, color='white', fontweight='bold')
+        if v3 >= min_pct:
+            ax.text(x[i], v1 + v2 + v3 / 2, f'{(v1 + v2 + v3):.0f}%', ha='center', va='center', fontsize=8, color='white', fontweight='bold')
+    
+    ax.set_xticks(x)
+    ax.set_xticklabels(df['zone'], rotation=45, ha='right')
+    ax.set_ylabel('Proportion of Zonal Land Area (%)', fontsize=11)
+    ax.set_ylim(0, 100)
+    ax.xaxis.set_minor_locator(plt.MultipleLocator(5))
+    ax.yaxis.set_minor_locator(plt.MultipleLocator(2.5))
+    ax.tick_params(axis='both', which='major', labelsize=10, direction='out')
+    ax.tick_params(axis='both', which='minor', direction='out')
+
+    ax.spines['top'].set_visible(False)
+    ax.spines['right'].set_visible(False)
+    ax.grid(alpha=0.3, linestyle='--', linewidth=0.5)
+
+    ax.legend(bbox_to_anchor=(1.01, 0.5), loc='center left', frameon=False,
+              fontsize=10)

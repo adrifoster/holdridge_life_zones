@@ -8,6 +8,8 @@ from collections import Counter
 from scipy.spatial import cKDTree
 from scipy.stats import entropy, mode
 
+import holdridge_life_zones.config as config
+
 def slope_pval(y: np.ndarray, t: np.ndarray) -> tuple[float, float]:
     """Calculate slope and p-values for an input y and time
 
@@ -396,11 +398,10 @@ def last_persistent_zone_metrics(da, min_years=10):
             
             # final persistence
             final_idx = idxs[-1]
-            first_idx = idxs[0]
 
             # metrics
             final_zone[i, j] = vals[final_idx]
-            first_year[i, j] = years[ starts[first_idx] ]
+            first_year[i, j] = years[ starts[final_idx] ]
             n_changes[i, j]  = np.sum(idxs < final_idx)  # number of zone shifts before final run
 
     return (
@@ -1133,7 +1134,7 @@ def modal_agreement(ds, var, index):
     )
     return modal_zone_da, agree_frac_da
 
-def build_scenario_df(df_370, df_245, df_585):
+def build_scenario_df(df_126, df_245, df_370):
 
     contemp = df_370[df_370.period == 'contemporary']
     contemp['SSP'] = 'contemporary'
@@ -1148,13 +1149,13 @@ def build_scenario_df(df_370, df_245, df_585):
     ssp370_df = pd.concat([ssp370_2050, ssp370_2100])
     ssp370_df['SSP'] = 'SSP3-7.0'
     
-    ssp585_2050 = df_585[df_585.period == 'mid-century']
-    ssp585_2100 = df_585[df_585.period == 'future']
-    ssp585_df = pd.concat([ssp585_2050, ssp585_2100])
-    ssp585_df['SSP'] = 'SSP5-8.5'
+    ssp126_2050 = df_126[df_126.period == 'mid-century']
+    ssp126_2100 = df_126[df_126.period == 'future']
+    ssp126_df = pd.concat([ssp126_2050, ssp126_2100])
+    ssp126_df['SSP'] = 'SSP1-2.6'
 
 
-    return pd.concat([contemp, ssp245_df, ssp370_df, ssp585_df])
+    return pd.concat([contemp, ssp126_df, ssp245_df, ssp370_df])
 
 def get_prop_diff(df_diff):
     
@@ -1545,16 +1546,13 @@ def get_proportion_lost(hlz_ds, var, years, zone, lon_slice, lat_slice, landmask
 
     return merged_df
 
-def get_mask(da, zone1, zone2=None, y1=2000, y2=2095):
+def get_mask(da, zone1, y1=2000, y2=2095):
     da_y1 = da.sel(year=y1)
     da_y2 = da.sel(year=y2)
     mask_y1 = (da_y1 == zone1)
-    if zone2 is None:
-        return (da_y2 != zone1) & mask_y1
-    else:
-        return (da_y2 == zone2) & mask_y1
+    return (da_y2 != zone1) & mask_y1
         
-def get_total_avoiable(da_high, da_low, y1, y2, area):
+def get_total_avoiable(da_high, da_low, y1, y2, area, landfrac):
     da_high_y1 = da_high.sel(year=y1)
     da_high_y2 = da_high.sel(year=y2)
     shifted_high = (da_high_y1 != da_high_y2)
@@ -1563,15 +1561,71 @@ def get_total_avoiable(da_high, da_low, y1, y2, area):
     da_low_y2 = da_low.sel(year=y2)
     shifted_low = (da_low_y1 != da_low_y2)
 
-    avoidable = shifted_high & ~shifted_low
+    avoidable = shifted_high & ~shifted_low & (landfrac > 0.0) & (landfrac.lat > -60)
     
     area_high = (shifted_high * area).sum(dim=['lat', 'lon']).values
     area_avoided = (avoidable * area).sum(dim=['lat', 'lon']).values
-    return avoidable, area_avoided/area_high*100
+    return area_avoided/area_high*100
+    
+def get_mapped_avoidance(da_high, da_low, y1, y2, landfrac):
+    da_high_y1 = da_high.sel(year=y1)
+    da_high_y2 = da_high.sel(year=y2)
+    shifted_high = (da_high_y1 != da_high_y2)
 
-def get_percent_avoided(da_high, da_low, zone1, area, zone2=None):
-    shifted_high = get_mask(da_high, zone1, zone2, 2000, 2095)
-    shifted_low = get_mask(da_low, zone1, zone2, 2000, 2095)
+    da_low_y1 = da_low.sel(year=y1)
+    da_low_y2 = da_low.sel(year=y2)
+    shifted_low = (da_low_y1 != da_low_y2)
+
+    stable    = ~shifted_high & ~shifted_low & (landfrac > 0.0)
+    avoidable = shifted_high & ~shifted_low & (landfrac > 0.0)
+    committed = shifted_high & shifted_low & (landfrac > 0.0)
+    unexpected = ~shifted_high & shifted_low & (landfrac > 0.0)
+    classification = xr.where(stable, 0, -1)
+    classification = xr.where(committed, 1, classification)
+    classification = xr.where(avoidable, 2, classification)
+    classification = xr.where(unexpected, 3, classification)
+    
+    return classification.where(landfrac > 0.0).where(classification.lat > -60)
+
+
+def get_percent_avoided_3way(da_ssp1, da_ssp2, da_ssp3, zone, y1, y2, area):
+    
+    s1 = get_mask(da_ssp1, zone, y1, y2)
+    s2 = get_mask(da_ssp2, zone, y1, y2)
+    s3 = get_mask(da_ssp3, zone, y1, y2)
+    
+    was_zone = (da_ssp3.sel(year=y1) == zone)
+    
+    stable = ~s1 & ~s2 & ~s3 & was_zone # nobody shifts
+    ssp3_only = ~s1 & ~s2 & s3 & was_zone # fully avoidable: only worst case shifts
+    ssp23_only = ~s1 & s2 & s3 & was_zone # partially avoidable: avoided under SSP1
+    committed = s1 & s2 & s3 & was_zone # all scenarios shift — unavoidable
+
+    area_zone_2000 = (was_zone * area).sum(dim=['lat', 'lon']).values
+    area_ssp3_only = (ssp3_only * area).sum(dim=['lat', 'lon']).values
+    area_ssp23_only = (ssp23_only * area).sum(dim=['lat', 'lon']).values
+    area_committed = (committed * area).sum(dim=['lat', 'lon']).values
+    area_stable = (stable * area).sum(dim=['lat', 'lon']).values
+
+    data = {
+        'area_zone_2000': area_zone_2000,
+        'area_ssp3': area_ssp3_only,
+        'area_ssp23': area_ssp23_only,
+        'area_committed': area_committed,
+        'area_stable': area_stable
+    }
+    df = pd.DataFrame({k: np.atleast_1d(v) for k, v in data.items()})
+    df['perc_ssp3'] = df.area_ssp3/df.area_zone_2000*100
+    df['perc_ssp23'] = df.area_ssp23/df.area_zone_2000*100
+    df['perc_comitted'] = df.area_committed/df.area_zone_2000*100
+    df['perc_stable'] = df.area_stable/df.area_zone_2000*100
+
+    return df
+
+
+def get_percent_avoided(da_high, da_low, zone1, area):
+    shifted_high = get_mask(da_high, zone1, 2000, 2095)
+    shifted_low = get_mask(da_low, zone1, 2000, 2095)
     was_zone = (da_high.sel(year=2000) == zone1)
     
     avoidable = shifted_high & ~shifted_low & was_zone
@@ -1586,15 +1640,15 @@ def get_percent_avoided(da_high, da_low, zone1, area, zone2=None):
     area_unexpected = (unexpected * area).sum(dim=['lat', 'lon']).values
     area_stable = (stable * area).sum(dim=['lat', 'lon']).values
 
-    df = pd.DataFrame({
+    data = {
         'area_zone_2000': area_zone_2000,
         'area_high': area_high,
         'area_avoided': area_avoided,
         'area_committed': area_committed,
         'area_unexpected': area_unexpected,
         'area_stable': area_stable,
-    })
-    #df['perc_avoidable'] = df.area_avoided/df.area_high*100
+    }
+    df = pd.DataFrame({k: np.atleast_1d(v) for k, v in data.items()})
     df['perc_avoidable'] = df.area_avoided/df.area_zone_2000*100
     df['perc_committed'] = df.area_committed/df.area_zone_2000*100
     df['perc_unexpected'] = df.area_unexpected/df.area_zone_2000*100
@@ -1618,6 +1672,83 @@ def get_avoidable_df(da_high, da_low, collapsed_zones, land_weight):
     dats = []
     for i, zone in enumerate(collapsed_zones):
         df = get_percent_avoided(da_high, da_low, i, land_weight)
+        df['zone'] = zone
+        dats.append(df)
+    return pd.concat(dats)
+    
+def average_avoidable_df(avoidable_df, collapsed_zones):
+    avoidable_df = avoidable_df.groupby(['zone']).agg(
+        avoid_mean=('perc_avoidable', 'mean'),
+        avoid_p05=('perc_avoidable', lambda x: x.quantile(0.05)),
+        avoid_p95=('perc_avoidable', lambda x: x.quantile(0.95)),
+        committed_mean=('perc_committed', 'mean'),
+        committed_std=('perc_committed', 'std'),
+        committed_p05=('perc_committed', lambda x: x.quantile(0.05)),
+        committed_p95=('perc_committed', lambda x: x.quantile(0.95)),
+        stable_mean=('perc_stable', 'mean'),
+        stable_std=('perc_stable', 'std'),
+        stable_p05=('perc_stable', lambda x: x.quantile(0.05)),
+        stable_p95=('perc_stable', lambda x: x.quantile(0.95)),
+        unexpected_mean=('perc_unexpected', 'mean'),
+        unexpected_std=('perc_unexpected', 'std'),
+        unexpected_p05=('perc_unexpected', lambda x: x.quantile(0.05)),
+        unexpected_p95=('perc_unexpected', lambda x: x.quantile(0.95))
+    ).reset_index()
+    zone_order = [z for z in list(collapsed_zones) if z in avoidable_df['zone'].tolist()]
+    avoidable_df = avoidable_df.set_index('zone').loc[zone_order].reset_index()
+
+    return avoidable_df
+
+def get_year_of_first_shift(nchanges, baseline):
+
+    forced_changes = (nchanges.num_changes > baseline.num_changes)
+    first_year = forced_changes.idxmax(dim='year')
+    never_shifted = ~forced_changes.any(dim='year')
+    first_year = first_year.where(~never_shifted)
+    return first_year
+    
+def get_mapped_avoidance_3way(da_ssp1, da_ssp2, da_ssp3, y1, y2, landfrac):
+    """
+    Classifies each grid cell based on which SSPs shift between y1 and y2.
+    
+    SSP1 = lowest emissions (most optimistic)
+    SSP2 = middle
+    SSP3 = highest emissions (worst case)
+    """
+    land = landfrac > 0.0
+
+    def shifted(da):
+        return (da.sel(year=y1) != da.sel(year=y2)) & land
+
+    s1 = shifted(da_ssp1)
+    s2 = shifted(da_ssp2)
+    s3 = shifted(da_ssp3)
+
+    stable = ~s1 & ~s2 & ~s3 # nobody shifts
+    ssp3_only = ~s1 & ~s2 & s3 # fully avoidable: only worst case shifts
+    ssp23_only = ~s1 & s2 & s3 # partially avoidable: avoided under SSP1
+    committed = s1 & s2 & s3 # all scenarios shift — unavoidable
+
+    classification = xr.where(stable,     0, 4)
+    classification = xr.where(ssp3_only,  1, classification)  # fully avoidable
+    classification = xr.where(ssp23_only, 2, classification)  # partially avoidable
+    classification = xr.where(committed,  3, classification)  # committed
+
+    return classification
+    
+    
+def get_matched_ds(hlz_ds_370):
+    ssp245_members = list(config.SSP_MEMBERS['BSSP245'].values())
+    
+    hlz_370_matched_245 = hlz_ds_370.sel(ensemble=ssp245_members)
+    hlz_245_matched = hlz_ds_370.assign_coords(ensemble=ssp245_members)
+    
+    return hlz_245_matched, hlz_370_matched_245
+    
+def get_avoidable_df_3way(da_ssp1, da_ssp2, da_ssp3, collapsed_zones, y1, y2, area):
+    dats = []
+    for i, zone in enumerate(collapsed_zones):
+        df = get_percent_avoided_3way(da_ssp1, da_ssp2, da_ssp3, i, y1, y2, area)
         df['zone'] = zone
         dats.append(df)
     return pd.concat(dats)

@@ -325,7 +325,7 @@ def get_lens2_data(
             start=t_start, periods=len(out_ds.time), freq="MS", calendar="noleap"
         )
 
-    return out_ds.sel(time=slice(str(first_year), str(last_year)))
+    return out_ds.sortby('time').sel(time=slice(str(first_year), str(last_year)))
 
 
 def get_target_grid(ds: xr.Dataset, var: str) -> xr.Dataset:
