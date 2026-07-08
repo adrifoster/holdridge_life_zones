@@ -1752,3 +1752,59 @@ def get_avoidable_df_3way(da_ssp1, da_ssp2, da_ssp3, collapsed_zones, y1, y2, ar
         df['zone'] = zone
         dats.append(df)
     return pd.concat(dats)
+
+def first_run_of_n(mask, n):
+    """Find the first year each ensemble member has N consecutive years with mask = True."""    
+    
+    # AND together N shifted arrays
+    run = mask.copy()
+    for i in range(1, n):
+        run = run & mask.shift(year=i).fillna(False).astype(bool)
+    
+    # run is True at year Y if years Y, Y-1, ..., Y-(n-1) are all 3
+    # so the run started n-1 years before Y
+    first_year = run.idxmax(dim='year') - (n-1)
+    # first_year = da.year.isel(year=first_idx) - (n - 1)
+    
+    # Mask members that never have a run of n consecutive 3s
+    never = ~run.any(dim='year')
+    first_year = first_year.where(~never)
+    
+    return first_year
+
+def calculate_gross_losses(da, y1, y2, land_weight, land_frac, zone):
+    da_y1 = da.sel(year=y1)
+    da_y2 = da.sel(year=y2)
+    zone_loss = (da_y1 != da_y2) & (da_y1 == zone) & (land_frac > 0.0) & (land_frac.lat > -60)
+    return (zone_loss * land_weight).sum(dim=['lat', 'lon'])
+
+def calculate_gross_gains(da, y1, y2, land_weight, land_frac, zone):
+    da_y1 = da.sel(year=y1)
+    da_y2 = da.sel(year=y2)
+    zone_loss = (da_y1 != da_y2) & (da_y2 == zone) & (land_frac > 0.0) & (land_frac.lat > -60)
+    return (zone_loss * land_weight).sum(dim=['lat', 'lon'])
+
+def get_gross_means(ds, var, y1, y2, zones, land_weight, land_frac):
+
+    all_dfs = []
+    for zone, zone_name in enumerate(zones):
+        loss = calculate_gross_losses(ds[var], y1, y2, land_weight, land_frac, zone)
+        gain = calculate_gross_gains(ds[var], y1, y2, land_weight, land_frac, zone)
+    
+        df = pd.DataFrame({'ensemble': loss.ensemble.values,
+                           'area_loss': loss.values*-1.0,
+                          'area_gain': gain.values})
+        df['zone_name'] = zone_name
+        all_dfs.append(df)
+    gross_df = pd.concat(all_dfs, ignore_index=True)
+    gross_df['area_loss_km6'] = gross_df['area_loss'] / 1e6
+    gross_df['area_gain_km6'] = gross_df['area_gain'] / 1e6
+    
+    gross_means = (
+        gross_df.groupby('zone_name')[['area_loss_km6', 'area_gain_km6']]
+        .agg(['mean', 'std', lambda x: x.quantile(0.05), lambda x: x.quantile(0.95)])
+    )
+    gross_means.columns = ['_'.join(col) for col in gross_means.columns]
+    gross_means = gross_means.rename(columns=lambda c: c.replace('<lambda_0>', 'p05').replace('<lambda_1>', 'p95')).reset_index()
+    gross_means['year'] = y2
+    return gross_means
