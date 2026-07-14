@@ -972,7 +972,7 @@ def scenario_land_prop_graph(prop_ssp, zones, exclude_zones):
     )
     
 def plot_boundary_migration(displacement_means):
-    
+    REF = '0.45'   
     fig, ax = plt.subplots(figsize=(8, 5))
     
     # plot data
@@ -987,11 +987,11 @@ def plot_boundary_migration(displacement_means):
                      label='25th-75th percentile')
 
     # horizontal lines
-    ax.axhline(y=1,  color=(0, 120/255, 0), lw=1, linestyle='dashed')
+    ax.axhline(y=1,  color=REF, lw=1, ls='dashed')
+    ax.axhline(y=4,  color=REF, lw=1, ls='dashed')
+    ax.axhline(y=10, color=REF, lw=1.4, ls='dashed')  
     ax.text(2055, 1.5, 'Slow species (1 km decade$^{-1}$)', fontsize=9)
-    ax.axhline(y=4, color="#205180", lw=1, linestyle='dashed')
     ax.text(1952, 5, 'c. 2022 white spruce migration \n (4 km decade$^{-1}$)', fontsize=9)
-    ax.axhline(y=10, color=(149/255, 27/255, 30/255), lw=1, linestyle='dashed')
     ax.text(1955, 10.5, 'Fast species (10 km decade$^{-1}$)', fontsize=9)
     ax.set_xlim(1950, 2095)
     ax.set_ylim(0, 30)
@@ -1016,7 +1016,7 @@ def plot_boundary_migration(displacement_means):
     plt.tight_layout()
     
 def plot_boundary_migration_spaghetti(migration_df, show_mean=False):
-
+    REF = '0.45'    
     fig, ax = plt.subplots(figsize=(8, 5))
 
     # one line per ensemble member
@@ -1033,12 +1033,12 @@ def plot_boundary_migration_spaghetti(migration_df, show_mean=False):
         ax.plot(mean.index, mean.values, c='k', lw=2.5,
                 label=f'ensemble mean (n={len(members)})')
 
-    # horizontal reference lines  (unchanged)
-    ax.axhline(y=1, color=(0, 120/255, 0), lw=1, linestyle='dashed')
+    # horizontal reference lines 
+    ax.axhline(y=1,  color=REF, lw=1, ls='dashed')
+    ax.axhline(y=4,  color=REF, lw=1, ls='dashed')
+    ax.axhline(y=10, color=REF, lw=1.4, ls='dashed') 
     ax.text(2055, 1.5, 'Slow species (1 km decade$^{-1}$)', fontsize=9)
-    ax.axhline(y=4, color="#205180", lw=1, linestyle='dashed')
     ax.text(1952, 4.4, 'c. 2022 white spruce migration \n (4 km decade$^{-1}$)', fontsize=9)
-    ax.axhline(y=10, color=(149/255, 27/255, 30/255), lw=1, linestyle='dashed')
     ax.text(1955, 10.5, 'Fast species (10 km decade$^{-1}$)', fontsize=9)
 
     ax.set_xlim(1950, 2095)
@@ -1385,3 +1385,90 @@ def plot_sig_fraction(years, results, alpha=0.05):
     ax.grid(alpha=0.3, ls="--", lw=0.5)
     ax.legend(frameon=False, fontsize=9, loc="upper right")
     fig.tight_layout()
+
+def plot_split_diff(obs_stat, null_stats):
+
+    years = obs_stat.year.values
+    obs = obs_stat.values 
+    
+    p5, p50, p95 = np.percentile(null_stats, [5, 50, 95], axis=0)
+    p_max = null_stats.max(axis=0)
+    
+    fig, ax = plt.subplots(figsize=(8, 4.5))
+    
+    ax.fill_between(years, p5, p95, color='k', alpha=0.15,
+                    label='random splits (5th-95th percentile)')
+    ax.plot(years, p50, color='k', lw=1, ls='--', alpha=0.6,
+            label='random splits (median)')
+    ax.plot(years, obs, color='#951b1e', lw=2.5,
+            label='actual difference (observed)')
+    
+    ax.set_xlim(years[0], years[-1])
+    ax.set_ylim(0, None)
+    ax.set_xlabel('Year', fontsize=11)
+    ax.set_ylabel('Mean absolute difference in\npersistent shift probability', fontsize=11)
+    
+    ax.spines['top'].set_visible(False)
+    ax.spines['right'].set_visible(False)
+    ax.grid(alpha=0.3, ls='--', lw=0.5)
+    ax.legend(frameon=False, fontsize=9, loc='upper left')
+    fig.tight_layout()
+    
+def plot_split_diff_map(diff_obs, null):
+    fig, axes = plt.subplots(1, 2, figsize=(14, 4),
+                             subplot_kw={'projection': ccrs.Robinson()})
+    for ax, d, t in zip(axes,
+                        [diff_obs, null],
+                        ['observed (biomass burning split)', 'one random split']):
+        pcm = map_function(ax, d, t, cmap='RdBu_r', vmin=-0.5, vmax=0.5)
+        ax.gridlines(draw_labels=False, dms=True, x_inline=False, y_inline=False)
+        ax.set_extent([-180, 180, -60, 89], crs=ccrs.PlateCarree())
+        
+def plot_boundary_migration_compare(df_smoothed, df_standard):
+    
+    
+    REF = '0.45' # medium grey   
+    SMOOTHED = '#1b7837'   # green
+    STANDARD = '#762a83'   # purple 
+    fig, ax = plt.subplots(figsize=(8, 5))
+    
+    # plot data
+    ax.plot(df_smoothed['year'], df_smoothed['mean'],
+             label='smoothed (mean)', lw=2, c=SMOOTHED)
+    ax.fill_between(df_smoothed['year'], df_smoothed['p05'],
+                     df_smoothed['p95'], alpha=0.15, color=SMOOTHED,
+                     label='smoothed (5th-95th percentile)')
+    ax.plot(df_standard['year'], df_standard['mean'],
+             label='standard (mean)', lw=2, c=STANDARD)
+    ax.fill_between(df_standard['year'], df_standard['p05'],
+                     df_standard['p95'], alpha=0.15, color=STANDARD,
+                     label='standard (5th-95th percentile)')
+
+    # horizontal lines
+    ax.axhline(y=1,  color=REF, lw=1, ls='dashed')
+    ax.axhline(y=4,  color=REF, lw=1, ls='dashed')
+    ax.axhline(y=10, color=REF, lw=1.4, ls='dashed')  
+    ax.text(2055, 1.5, 'Slow species (1 km decade$^{-1}$)', fontsize=9)
+    ax.text(1952, 5, 'c. 2022 white spruce migration \n (4 km decade$^{-1}$)', fontsize=9)
+    ax.text(1955, 10.5, 'Fast species (10 km decade$^{-1}$)', fontsize=9)
+    ax.set_xlim(1950, 2095)
+    ax.set_ylim(0, 30)
+    
+    # labels
+    ax.set_ylabel('Climate boundary\n migration speed (km decade$^{-1}$)', fontsize=11)
+    ax.set_xlabel('Year', fontsize=11)
+    
+    # plot stuff
+    ax.xaxis.set_minor_locator(plt.MultipleLocator(5))
+    ax.yaxis.set_minor_locator(plt.MultipleLocator(2.5))
+    ax.set_xticks([1960, 1980, 2000, 2020, 2040, 2060, 2080, 2095])
+    ax.tick_params(axis='both', which='major', labelsize=10, direction='out')
+    ax.tick_params(axis='both', which='minor', direction='out')
+    ax.spines['top'].set_visible(False)
+    ax.spines['right'].set_visible(False)
+    ax.grid(alpha=0.3, linestyle='--', linewidth=0.5)
+    
+    # legend
+    ax.legend(frameon=False, fontsize=10, loc='upper left')
+    
+    plt.tight_layout()

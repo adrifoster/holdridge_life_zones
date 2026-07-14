@@ -1936,3 +1936,35 @@ def significant_area_fraction(pval, land_weight, land_frac, alpha=0.05):
     sig = (pval < alpha).where(pval.notnull()).where(land_frac > 0.0).where(land_frac.lat > -60)
     sig_weight = sig*land_weight
     return float(sig_weight.sum(dim=['lat', 'lon']) / land_weight.sum(dim=['lat', 'lon']))
+
+def split_diff(nchanges, baseline, members_a, members_b):
+    """Probability difference between two subsets of members."""
+    pa = (nchanges.sel(ensemble=members_a).num_changes
+          > baseline.sel(ensemble=members_a).num_changes).mean(dim='ensemble')
+    pb = (nchanges.sel(ensemble=members_b).num_changes
+          > baseline.sel(ensemble=members_b).num_changes).mean(dim='ensemble')
+    return pa - pb
+
+def get_null_diff(nchanges, baseline, smoothed_members, n_perm=200):
+    rng = np.random.default_rng(42)
+    
+    all_members = nchanges.ensemble.values
+    n_a = len(smoothed_members)
+
+    null_diffs = []
+    for _ in range(n_perm):
+        perm = rng.permutation(all_members)
+        null_diffs.append(split_diff(nchanges, baseline, perm[:n_a], perm[n_a:]))
+
+    return xr.concat(null_diffs, dim='perm')
+
+def weighted_mad(d, land_weight, land_frac):
+    """Land-area-weighted mean |difference|."""
+    d = d.where(land_frac > 0.0).where(land_frac.lat > -60)
+    return (np.abs(d) * land_weight).sum(dim=['lat', 'lon']) / land_weight.sum(dim=['lat', 'lon'])
+
+
+def weighted_mean(d, land_weight, land_frac):
+    """Land-area-weighted mean."""
+    d = d.where(land_frac > 0.0).where(land_frac.lat > -60)
+    return (d * land_weight).sum(dim=['lat', 'lon']) / land_weight.sum(dim=['lat', 'lon'])
