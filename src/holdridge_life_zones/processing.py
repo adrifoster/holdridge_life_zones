@@ -7,6 +7,7 @@ from scipy.stats import linregress
 from collections import Counter
 from scipy.spatial import cKDTree
 from scipy.stats import entropy, mode
+from scipy import stats
 
 import holdridge_life_zones.config as config
 
@@ -1251,6 +1252,35 @@ def print_change_props(df, zone_name):
     print(f"95th: {(df_sub.prop_future.quantile(0.95)):.0f}%")
     print(f"SD: {(sd_2100):.0f}%")
     
+def print_gross_change_props(df, zone_name, y1=2050, y2=2095):
+    df_sub = df[df.zone_name == zone_name].copy()
+    df_y1 = df_sub[df_sub.year == y1].copy()
+    df_y2 = df_sub[df_sub.year == y2].copy()
+        
+    print(f"Proportion gained from 2000 - 2050:")
+    print(f"5th: {(df_y1.prop_gain_p05.values[0]):.0f}%")
+    print(f"Mean: {(df_y1.prop_gain_mean.values[0]):.0f}%")
+    print(f"95th: {(df_y1.prop_gain_p95.values[0]):.0f}%")
+    
+    print(" ")
+    print(f"Proportion lost from 2000 - 2050:")
+    print(f"5th: {(df_y1.prop_loss_p05.values[0]):.0f}%")
+    print(f"Mean: {(df_y1.prop_loss_mean.values[0]):.0f}%")
+    print(f"95th: {(df_y1.prop_loss_p95.values[0]):.0f}%")
+    
+    print("------------------------------------------------")
+    
+    print(f"Proportion gained from 2000 - 2095:")
+    print(f"5th: {(df_y2.prop_gain_p05.values[0]):.0f}%")
+    print(f"Mean: {(df_y2.prop_gain_mean.values[0]):.0f}%")
+    print(f"95th: {(df_y2.prop_gain_p95.values[0]):.0f}%")
+    
+    print(" ")
+    print(f"Proportion lost from 2000 - 2095:")
+    print(f"5th: {(df_y2.prop_loss_p05.values[0]):.0f}%")
+    print(f"Mean: {(df_y2.prop_loss_mean.values[0]):.0f}%")
+    print(f"95th: {(df_y2.prop_loss_p95.values[0]):.0f}%")
+    
 
 def get_boundary_cells(zone_map, zone_id, landmask):
     """
@@ -1775,14 +1805,26 @@ def first_run_of_n(mask, n):
 def calculate_gross_losses(da, y1, y2, land_weight, land_frac, zone):
     da_y1 = da.sel(year=y1)
     da_y2 = da.sel(year=y2)
+    
+    was_zone = da_y1 == zone
     zone_loss = (da_y1 != da_y2) & (da_y1 == zone) & (land_frac > 0.0) & (land_frac.lat > -60)
-    return (zone_loss * land_weight).sum(dim=['lat', 'lon'])
+    area_zone_y1 = (was_zone * land_weight).sum(dim=['lat', 'lon'])
+    
+    area_loss = (zone_loss * land_weight).sum(dim=['lat', 'lon'])
+    
+    return (area_loss/area_zone_y1)*100.0
 
 def calculate_gross_gains(da, y1, y2, land_weight, land_frac, zone):
     da_y1 = da.sel(year=y1)
     da_y2 = da.sel(year=y2)
-    zone_loss = (da_y1 != da_y2) & (da_y2 == zone) & (land_frac > 0.0) & (land_frac.lat > -60)
-    return (zone_loss * land_weight).sum(dim=['lat', 'lon'])
+    
+    was_zone = da_y1 == zone    
+    zone_gain = (da_y1 != da_y2) & (da_y2 == zone) & (land_frac > 0.0) & (land_frac.lat > -60)
+    
+    area_zone_y1 = (was_zone * land_weight).sum(dim=['lat', 'lon'])
+    area_gain = (zone_gain * land_weight).sum(dim=['lat', 'lon'])
+    
+    return (area_gain/area_zone_y1)*100.0
 
 def get_gross_means(ds, var, y1, y2, zones, land_weight, land_frac):
 
@@ -1792,19 +1834,105 @@ def get_gross_means(ds, var, y1, y2, zones, land_weight, land_frac):
         gain = calculate_gross_gains(ds[var], y1, y2, land_weight, land_frac, zone)
     
         df = pd.DataFrame({'ensemble': loss.ensemble.values,
-                           'area_loss': loss.values*-1.0,
-                          'area_gain': gain.values})
+                           'prop_loss': loss.values*-1.0,
+                          'prop_gain': gain.values})
         df['zone_name'] = zone_name
         all_dfs.append(df)
     gross_df = pd.concat(all_dfs, ignore_index=True)
-    gross_df['area_loss_km6'] = gross_df['area_loss'] / 1e6
-    gross_df['area_gain_km6'] = gross_df['area_gain'] / 1e6
     
     gross_means = (
-        gross_df.groupby('zone_name')[['area_loss_km6', 'area_gain_km6']]
+        gross_df.groupby('zone_name')[['prop_loss', 'prop_gain']]
         .agg(['mean', 'std', lambda x: x.quantile(0.05), lambda x: x.quantile(0.95)])
     )
     gross_means.columns = ['_'.join(col) for col in gross_means.columns]
     gross_means = gross_means.rename(columns=lambda c: c.replace('<lambda_0>', 'p05').replace('<lambda_1>', 'p95')).reset_index()
     gross_means['year'] = y2
     return gross_means
+    
+def tie_rate(da, n_zones=16, ensemble_dim='ensemble'):
+    """Fraction of cells where the top two zones are tied."""
+    axis = da.get_axis_num(ensemble_dim)
+    vals = np.moveaxis(da.values, axis, -1)      # ensemble last
+    n = vals.shape[-1]
+
+    flat = vals.reshape(-1, n)
+    valid = ~np.isnan(flat).any(axis=1)
+    flat = flat[valid].astype(int)
+
+    tied = np.zeros(len(flat), dtype=bool)
+    for i, row in enumerate(flat):
+        counts = np.bincount(row, minlength=n_zones)   # always length n_zones
+        top = np.sort(counts)[-2:]
+        tied[i] = (top[-1] == top[-2]) and (top[-1] > 0)
+
+    return 100 * tied.mean()
+    
+    
+def zone_counts(classification, year, members, n_zones):
+    """-> (n_zones, lat, lon) counts of members in each zone."""
+    z = (classification
+         .sel(year=year, ensemble=members)
+         .transpose('ensemble', 'lat', 'lon')
+         .values)
+    counts = np.stack([(z == k).sum(axis=0) for k in range(n_zones)])
+    nan_mask = np.isnan(z).any(axis=0)
+    return counts, nan_mask
+
+
+def pval_map(classification, year, smoothed_members, standard_members,
+             n_zones=16, exact_threshold=5.0):
+    """
+    p-value per grid cell for H0: the two subsets draw zones from the same
+    distribution.
+ 
+    Uses Fisher exact where the table is 2 x 2 and expected counts are small
+    (the chi2 asymptotic approximation is unreliable there); chi2 otherwise.
+    Cells where only one zone is present -> p = 1.0 (perfect agreement).
+    """
+    cs, nan_s = zone_counts(classification, year, smoothed_members, n_zones)
+    ct, nan_t = zone_counts(classification, year, standard_members, n_zones)
+ 
+    nlat, nlon = cs.shape[1], cs.shape[2]
+    pval = np.full((nlat, nlon), np.nan)
+ 
+    for i in range(nlat):
+        for j in range(nlon):
+            if nan_s[i, j] or nan_t[i, j]:
+                continue
+ 
+            col = np.array([cs[:, i, j], ct[:, i, j]], dtype=float)  # (2, n_zones)
+            col = col[:, col.sum(axis=0) > 0]                        # drop empty zones
+ 
+            if col.shape[1] < 2:      # only one zone present -> no difference possible
+                pval[i, j] = 1.0
+                continue
+ 
+            # expected counts under independence
+            row_tot = col.sum(axis=1, keepdims=True)
+            col_tot = col.sum(axis=0, keepdims=True)
+            exp = row_tot * col_tot / col.sum()
+ 
+            if col.shape[1] == 2 and exp.min() < exact_threshold:
+                # small expected counts -> exact test
+                _, p = stats.fisher_exact(col)
+            else:
+                # correction=False so this matches the 2x2 branch's convention
+                _, p, _, _ = stats.chi2_contingency(col, correction=False)
+ 
+            pval[i, j] = p
+ 
+    return xr.DataArray(
+        pval, dims=['lat', 'lon'],
+        coords={'lat': classification.lat, 'lon': classification.lon},
+        name='pval',
+    )
+
+def significant_area_fraction(pval, land_weight, land_frac, alpha=0.05):
+    """
+    Land-area-weighted fraction of land with p < alpha.
+    Compare against alpha itself: under H0 you EXPECT ~alpha of area
+    to be significant by chance.
+    """
+    sig = (pval < alpha).where(pval.notnull()).where(land_frac > 0.0).where(land_frac.lat > -60)
+    sig_weight = sig*land_weight
+    return float(sig_weight.sum(dim=['lat', 'lon']) / land_weight.sum(dim=['lat', 'lon']))
