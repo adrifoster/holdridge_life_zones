@@ -580,53 +580,6 @@ def get_perc_land_change(da, land_area, landfrac, y1, y2):
     return prop_dat
 
 
-def mode_and_confidence(values):
-    """Return the mode and its confidence (fraction of total)."""
-    values = values[~np.isnan(values)].astype(int)
-    if len(values) == 0:
-        return np.nan, np.nan
-    mode_val, count = Counter(values).most_common(1)[0]
-    confidence = count / len(values)
-    return float(mode_val), float(confidence)
-
-def get_yearly_mode_and_confidence(da):
-    mode_int, confidence = xr.apply_ufunc(
-        mode_and_confidence,
-        da.chunk(dict(year=-1)),
-        input_core_dims=[["year"]],
-        output_core_dims=[[], []],
-        vectorize=True,
-        dask="parallelized",
-        output_dtypes=[float, float]
-    )
-    
-    ensemble_summary = xr.Dataset({
-        "mode_zone": mode_int,
-        "confidence": confidence
-    })
-    
-    return ensemble_summary
-
-def get_mode_and_confidence(da):
-    da_chunked = da.chunk({'ensemble': -1, 'year': 10, 'lat': 48, 'lon': 72})
-    mode_int, confidence = xr.apply_ufunc(
-        mode_and_confidence,
-        da_chunked.chunk(dict(ensemble=-1)),
-        input_core_dims=[["ensemble"]],
-        output_core_dims=[[], []],
-        vectorize=True,
-        dask="parallelized",
-        output_dtypes=[float, float]
-    )
-    
-    ensemble_summary = xr.Dataset({
-        "mode_zone": mode_int,
-        "confidence": confidence
-    })
-    
-    return ensemble_summary
-
-
 def majority_fraction(x):
     """x is 1D array of zones for all ensemble members at one gridcell"""
     vals, counts = np.unique(x[~np.isnan(x)], return_counts=True)
@@ -711,14 +664,6 @@ def get_heatmap(df, holdridge_zones):
         columns=holdridge_zones
     )
     return heatmap_data
-
-def get_change_prob(ds, tol=0.10):
-    total_land_area = ds.land_area.sum().values
-    sure_change = ((xr.where(ds >= (1 - tol), 1, 0))*(ds.land_area)).sum().values/total_land_area*100.0
-    stable = ((xr.where(ds <= tol, 1, 0))*(ds.land_area)).sum().values/total_land_area*100.0
-
-    return sure_change, stable, 100 - (sure_change + stable)
-
 
 def sph2cart(lat, lon):
     """Convert lat/lon in degrees to 3D Cartesian coordinates on unit sphere."""
@@ -913,153 +858,6 @@ def calculate_ensemble_entropy(da, landfrac):
         entropy += term.fillna(0)
     entropy = entropy.where(landfrac > 0).where(entropy.lat > -60)
     return entropy
-
-def get_regional_avg(da, land_area, regions, exclude_list=['WAN', 'EAN']):
-    
-    mask = regions.mask(da.lon, da.lat)
-    
-    regional_list = []
-    for i in regions.numbers:
-        abbrev = regions.abbrevs[i]
-        if abbrev in exclude_list: 
-            continue
-        region_mask = (mask == i)
-        
-        # subset land_area and da
-        reg_land = land_area.where(region_mask)
-        reg_var = da.where(region_mask)
-        
-        if reg_land.sum() > 0.0:
-            
-            # weighted mean over
-            avg = (reg_var * reg_land).sum(dim=['lat', 'lon']) / reg_land.sum()
-            regional_list.append(avg.assign_coords(region=abbrev))
-        
-    return xr.concat(regional_list, dim='region')
-
-def get_regional_stability(ds, land_area, regions):
-
-    mask = regions.mask(ds.lon, ds.lat)
-    is_stable = ds.num_changes == 0
-    regional_data = []
-    exclude_list = ['WAN', 'EAN', 'ANT']
-    
-    for i in regions.numbers:
-        abbrev = regions.abbrevs[i]
-        if abbrev in exclude_list:
-            continue
-        
-        region_mask = (mask == i)
-        reg_land = land_area.where(region_mask)
-        reg_stable = is_stable.where(region_mask)
-        
-        if reg_land.sum() > 0:
-            reg_percent = (reg_stable * reg_land).sum(dim=['lat', 'lon']) / reg_land.sum() * 100
-            reg_percent = reg_percent.assign_coords(region=abbrev)
-            regional_data.append(reg_percent)
-    
-    return xr.concat(regional_data, dim='region')
-    
-
-def get_prob_life_change(ds, regions, land_area, baseline):
-
-    mask = regions.mask(ds.lon, ds.lat)
-    greater_than_base = ds.num_changes > baseline.num_changes
-    regional_data = []
-    exclude_list = ['WAN', 'EAN', 'ANT']
-
-    for i in regions.numbers:
-        abbrev = regions.abbrevs[i]
-        if abbrev in exclude_list:
-            continue
-
-        region_mask = (mask == i)
-        reg_land = land_area.where(region_mask)
-        reg_prob = greater_than_base.where(region_mask)
-
-        if reg_land.sum() > 0:
-            reg_percent = (reg_prob * reg_land).sum(dim=['lat', 'lon']) / reg_land.sum()
-            reg_percent = reg_percent.assign_coords(region=abbrev)
-            regional_data.append(reg_percent)
-
-    return xr.concat(regional_data, dim='region')
-    
-def get_bootstrapped_prob_df(da):
-    
-    mask = (da > 0)
-    mask_numeric = mask.astype(float) 
-    n_members = len(mask_numeric.ensemble)
-    
-    iterations = 1000
-    bootstrap_means = []
-    for i in range(iterations):
-        rand_idx = np.random.randint(0, n_members, size=n_members)
-        resampled_mean = mask_numeric.isel(ensemble=rand_idx).mean('ensemble')
-        bootstrap_means.append(resampled_mean)
-    
-    dist = xr.concat(bootstrap_means, dim='iteration')
-    
-    low_ci = dist.quantile(0.05, dim='iteration')
-    high_ci = dist.quantile(0.95, dim='iteration')
-    true_mean = mask_numeric.mean('ensemble')
-    df = pd.DataFrame({
-        'year': low_ci.year,
-        'low_ci': low_ci,
-        'high_ci': high_ci,
-        'mean_prob': true_mean
-    })
-
-    return df
-
-def get_prob_changes(da_point):
-    start_year = 1950
-    years = np.linspace(1980, 2094, 115)
-    n_changes_list = []
-    for year in years:
-        transient_da = da_point.sel(year=slice(start_year, year))
-        _, _, n_changes = last_persistent_point_ens(transient_da)
-        n_changes['year'] = year
-        n_changes_list.append(n_changes)
-    return xr.concat(n_changes_list, dim='year')
-
-def calculate_entropy(pixel_clusters):
-
-    valid_clusters = pixel_clusters[~np.isnan(pixel_clusters)]
-
-    if len(valid_clusters) == 0:
-        return np.nan
-    
-    counts = np.bincount(valid_clusters.astype(int), minlength=3)
-    
-    probs = counts / counts.sum()
-    
-    return entropy(probs)
-    
-def classify_climate_dirs(P_dir, A_dir, landfrac):
-    
-    less_precip_more_arid = (P_dir < 0.0) & (A_dir > 0.0)
-    more_precip_less_arid = (P_dir > 0.0) & (A_dir < 0.0)
-    more_precip_more_arid = (P_dir > 0.0) & (A_dir > 0.0)
-
-    classification = xr.where(less_precip_more_arid, 0, -1)
-    classification = xr.where(more_precip_less_arid, 1, classification)
-    classification = xr.where(more_precip_more_arid, 2, classification)
-    return classification.where(landfrac > 0).where(classification.lat > -60)
-    
-def classify_climate_dir_2(P_dir, A_dir, landfrac):
-    
-    less_precip_more_arid = (P_dir < -0.3) & (A_dir > 0.3)
-    more_precip_less_arid = (P_dir > 0.3) & (A_dir < -0.3)
-    
-    more_precip_more_arid_wet = (P_dir > 0.3) & (A_dir < 0.3)
-    more_precip_more_arid_dry = (P_dir < 0.3) & (A_dir > 0.3)
-
-    classification = xr.where(less_precip_more_arid, 0, -1) # drier definitely
-    classification = xr.where(more_precip_less_arid, 1, classification) # wetter definitely
-    classification = xr.where(more_precip_more_arid_wet, 1, classification)
-    classification = xr.where(more_precip_more_arid_dry, 0, classification)
-
-    return classification.where(landfrac > 0).where(classification.lat > -60)
 
 
 def bundle_climate_space(clim_space, nyrs_data):
@@ -1592,26 +1390,6 @@ def get_total_avoiable(da_high, da_low, y1, y2, area, landfrac):
     area_avoided = (avoidable * area).sum(dim=['lat', 'lon']).values
     return area_avoided/area_high*100
     
-def get_mapped_avoidance(da_high, da_low, y1, y2, landfrac):
-    da_high_y1 = da_high.sel(year=y1)
-    da_high_y2 = da_high.sel(year=y2)
-    shifted_high = (da_high_y1 != da_high_y2)
-
-    da_low_y1 = da_low.sel(year=y1)
-    da_low_y2 = da_low.sel(year=y2)
-    shifted_low = (da_low_y1 != da_low_y2)
-
-    stable    = ~shifted_high & ~shifted_low & (landfrac > 0.0)
-    avoidable = shifted_high & ~shifted_low & (landfrac > 0.0)
-    committed = shifted_high & shifted_low & (landfrac > 0.0)
-    unexpected = ~shifted_high & shifted_low & (landfrac > 0.0)
-    classification = xr.where(stable, 0, -1)
-    classification = xr.where(committed, 1, classification)
-    classification = xr.where(avoidable, 2, classification)
-    classification = xr.where(unexpected, 3, classification)
-    
-    return classification.where(landfrac > 0.0).where(classification.lat > -60)
-
 
 def get_percent_avoided_3way(da_ssp1, da_ssp2, da_ssp3, zone, y1, y2, area):
     
@@ -1693,36 +1471,6 @@ def get_prob_areas(prob_da, land_weight, total_land_area):
 
     return prop_mod.values, prop_high.values
 
-def get_avoidable_df(da_high, da_low, collapsed_zones, land_weight):
-    dats = []
-    for i, zone in enumerate(collapsed_zones):
-        df = get_percent_avoided(da_high, da_low, i, land_weight)
-        df['zone'] = zone
-        dats.append(df)
-    return pd.concat(dats)
-    
-def average_avoidable_df(avoidable_df, collapsed_zones):
-    avoidable_df = avoidable_df.groupby(['zone']).agg(
-        avoid_mean=('perc_avoidable', 'mean'),
-        avoid_p05=('perc_avoidable', lambda x: x.quantile(0.05)),
-        avoid_p95=('perc_avoidable', lambda x: x.quantile(0.95)),
-        committed_mean=('perc_committed', 'mean'),
-        committed_std=('perc_committed', 'std'),
-        committed_p05=('perc_committed', lambda x: x.quantile(0.05)),
-        committed_p95=('perc_committed', lambda x: x.quantile(0.95)),
-        stable_mean=('perc_stable', 'mean'),
-        stable_std=('perc_stable', 'std'),
-        stable_p05=('perc_stable', lambda x: x.quantile(0.05)),
-        stable_p95=('perc_stable', lambda x: x.quantile(0.95)),
-        unexpected_mean=('perc_unexpected', 'mean'),
-        unexpected_std=('perc_unexpected', 'std'),
-        unexpected_p05=('perc_unexpected', lambda x: x.quantile(0.05)),
-        unexpected_p95=('perc_unexpected', lambda x: x.quantile(0.95))
-    ).reset_index()
-    zone_order = [z for z in list(collapsed_zones) if z in avoidable_df['zone'].tolist()]
-    avoidable_df = avoidable_df.set_index('zone').loc[zone_order].reset_index()
-
-    return avoidable_df
 
 def get_year_of_first_shift(nchanges, baseline):
 
