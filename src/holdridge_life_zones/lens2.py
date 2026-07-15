@@ -64,18 +64,18 @@ def get_variable_files(
     freq_tape = freq_cfg["tape"]
     freq_dir = freq_cfg["dir"]
     base_dir = get_top_dir(ssp)
-    
+
     # determine field directory structure
     if ssp == "BSSP245" and not historical:
         # future BSSP245 is stored in a per-ensemble directory
         ensemble_dir = f"b.e21.BSSP245smbb.f09_g17.{ensemble_member}"
         top_dir = os.path.join(base_dir, ensemble_dir, component, "proc/tseries")
         field_dir = os.path.join(top_dir, freq_dir)
-    elif ssp == 'BSSP126':
+    elif ssp == "BSSP126":
         ensemble_dir = f"b.e21.BSSP126cmip6.f09_g17.CMIP6-SSP1-2.6.{ensemble_member}"
         top_dir = os.path.join(base_dir, ensemble_dir, component, "proc/tseries")
         field_dir = os.path.join(top_dir, freq_dir)
-    elif ssp == 'BHIST':
+    elif ssp == "BHIST":
         ensemble_dir = f"b.e21.BHIST.f09_g17.CMIP6-historical.{ensemble_member}"
         top_dir = os.path.join(base_dir, ensemble_dir, component, "proc/tseries")
         field_dir = os.path.join(top_dir, freq_dir)
@@ -84,7 +84,7 @@ def get_variable_files(
         top_dir = os.path.join(base_dir, component, "proc/tseries")
         field_dir = os.path.join(top_dir, freq_dir, field)
 
-    if ssp in ['BHIST', 'BSSP126']:
+    if ssp in ["BHIST", "BSSP126"]:
         pattern = f"b.e21.{ssp}*.{freq_tape}.{field}.*"
     else:
         # determine run type (historical vs future)
@@ -187,12 +187,12 @@ def get_lens2_files(
                 historical = year < _YEAR_SSP_FIRST
 
                 # special rules around historical requests with non-370 SSPs
-                if historical and ssp != "BSSP370" and ssp!='BSSP126':
+                if historical and ssp != "BSSP370" and ssp != "BSSP126":
                     mapped_ensemble = get_hist_member(ssp, ensemble_member)
                     scenario = "BSSP370"
-                elif historical and ssp == 'BSSP126':
+                elif historical and ssp == "BSSP126":
                     mapped_ensemble = get_hist_member(ssp, ensemble_member)
-                    scenario = 'BHIST'
+                    scenario = "BHIST"
                 else:
                     mapped_ensemble = ensemble_member
                     scenario = ssp
@@ -300,10 +300,13 @@ def get_lens2_data(
                     concat_dim="time",
                     parallel=True,
                     chunks={"time": time_chunk},
-                    engine='h5netcdf',
-                    preprocess=functools.partial(preprocess, data_vars=[field],
-                                                 preprocess_latitudes=preprocess_latitudes),
-                    decode_times=True
+                    engine="h5netcdf",
+                    preprocess=functools.partial(
+                        preprocess,
+                        data_vars=[field],
+                        preprocess_latitudes=preprocess_latitudes,
+                    ),
+                    decode_times=True,
                 )
             )
         ds_field = xr.concat(data_sets, dim="ensemble")
@@ -315,7 +318,7 @@ def get_lens2_data(
         tmp = preprocess_lats(tmp_raw)
     else:
         tmp = tmp_raw
-    if component == 'lnd':
+    if component == "lnd":
         for variable in ["area", "landfrac", "landmask"]:
             out_ds[variable] = tmp[variable]
 
@@ -325,7 +328,7 @@ def get_lens2_data(
             start=t_start, periods=len(out_ds.time), freq="MS", calendar="noleap"
         )
 
-    return out_ds.sortby('time').sel(time=slice(str(first_year), str(last_year)))
+    return out_ds.sortby("time").sel(time=slice(str(first_year), str(last_year)))
 
 
 def get_target_grid(ds: xr.Dataset, var: str) -> xr.Dataset:

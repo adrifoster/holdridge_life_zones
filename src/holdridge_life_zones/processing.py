@@ -9,7 +9,7 @@ from scipy.spatial import cKDTree
 from scipy.stats import entropy, mode
 from scipy import stats
 
-import holdridge_life_zones.config as config
+from holdridge_life_zones import config
 
 def slope_pval(y: np.ndarray, t: np.ndarray) -> tuple[float, float]:
     """Calculate slope and p-values for an input y and time

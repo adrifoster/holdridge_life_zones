@@ -2,16 +2,16 @@
 
 import xarray as xr
 import numpy as np
-import holdridge_life_zones.utils as utils
+from holdridge_life_zones import utils
 
 _TEMP_LIMITS = [0.375, 3, 6, 12, 24]
 
 
-def get_frost_days(tempC: xr.DataArray, frequency: str = "hourly") -> xr.DataArray:
+def get_frost_days(temp: xr.DataArray, frequency: str = "hourly") -> xr.DataArray:
     """Calculates annual frost days
 
     Args:
-        tempC (xr.DataArray): temperature data array [degrees C]
+        temp (xr.DataArray): temperature data array [degrees C]
         frequency (str, optional): time frequency of tempC array. Defaults to 'hourly'.
 
     Returns:
@@ -19,9 +19,9 @@ def get_frost_days(tempC: xr.DataArray, frequency: str = "hourly") -> xr.DataArr
     """
     # if frequency is hourly, get daily minimum temperature
     if frequency == "hourly":
-        tmin = tempC.resample(time="1D").min()
+        tmin = temp.resample(time="1D").min()
     else:
-        tmin = tempC
+        tmin = temp
 
     # create mask of below zero and sum to get annual frost days
     below_zero = (tmin < 0.0) * 1.0
@@ -124,18 +124,18 @@ def area_mean(
     return weighted_mean
 
 
-def calculate_biotemperature(temp_C: xr.DataArray) -> xr.DataArray:
+def calculate_biotemperature(temp: xr.DataArray) -> xr.DataArray:
     """Calculates biotemperature from input temperature
 
     Args:
-        temp_C (xr.DataArray): temperature [degrees C]
+        temp (xr.DataArray): temperature [degrees C]
 
     Returns:
         xr.DataArray: biotemperature [degrees C]
     """
 
     # clip temperatures between 0 and 30 °C
-    temp_bio = xr.where(temp_C >= 30.0, 30.0, temp_C)
+    temp_bio = xr.where(temp >= 30.0, 30.0, temp)
     temp_bio = xr.where(temp_bio <= 0.0, 0.0, temp_bio)
 
     # annual mean biotemperature
@@ -147,7 +147,7 @@ def calculate_biotemperature(temp_C: xr.DataArray) -> xr.DataArray:
 
 
 def calculate_sealevel_biotemp(
-    temp_C: xr.DataArray, elevation: xr.DataArray
+    temp: xr.DataArray, elevation: xr.DataArray
 ) -> xr.DataArray:
     """Caclulates sea-level biotemperature
 
@@ -160,7 +160,7 @@ def calculate_sealevel_biotemp(
     """
 
     # calculate sealevel temperature based on input elevation and a mean lapse rate
-    sealevel_temp = temp_C + 6.0 * (elevation / 1000.0)
+    sealevel_temp = temp + 6.0 * (elevation / 1000.0)
 
     # calculate biotemperature from sealevel temperature
     mean_sealevel_temp = calculate_biotemperature(sealevel_temp)
@@ -192,11 +192,11 @@ def calculate_annual_precip(
     return precip
 
 
-def poly_eval(tempC: xr.DataArray, coeffs: list[float]) -> xr.DataArray:
+def poly_eval(temp: xr.DataArray, coeffs: list[float]) -> xr.DataArray:
     """Helper function for calculating saturation vapor pressure
 
     Args:
-        tempC (xr.DataArray): input temperature [degC]
+        temp (xr.DataArray): input temperature [degC]
         coeffs (list[float]): coefficients
 
     Returns:
@@ -205,23 +205,23 @@ def poly_eval(tempC: xr.DataArray, coeffs: list[float]) -> xr.DataArray:
 
     esat = 100 * (
         coeffs[0]
-        + tempC
+        + temp
         * (
             coeffs[1]
-            + tempC
+            + temp
             * (
                 coeffs[2]
-                + tempC
+                + temp
                 * (
                     coeffs[3]
-                    + tempC
+                    + temp
                     * (
                         coeffs[4]
-                        + tempC
+                        + temp
                         * (
                             coeffs[5]
-                            + tempC
-                            * (coeffs[6] + tempC * (coeffs[7] + tempC * coeffs[8]))
+                            + temp
+                            * (coeffs[6] + temp * (coeffs[7] + temp * coeffs[8]))
                         )
                     )
                 )
@@ -232,7 +232,7 @@ def poly_eval(tempC: xr.DataArray, coeffs: list[float]) -> xr.DataArray:
     return esat
 
 
-def calculate_sat_vapor_press(tempC: xr.DataArray) -> xr.DataArray:
+def calculate_sat_vapor_press(temp: xr.DataArray) -> xr.DataArray:
     """Calculate saturation vapor pressure [Pa] from input temperature [degC]
 
     Args:
@@ -243,7 +243,7 @@ def calculate_sat_vapor_press(tempC: xr.DataArray) -> xr.DataArray:
     """
 
     # constants
-    A_WATER = [
+    _A_WATER = [
         6.11213476,
         0.444007856,
         0.143064234e-1,
@@ -255,7 +255,7 @@ def calculate_sat_vapor_press(tempC: xr.DataArray) -> xr.DataArray:
         0.209339997e-15,
     ]
 
-    A_ICE = [
+    _A_ICE = [
         6.11123516,
         0.503109514,
         0.188369801e-1,
@@ -267,30 +267,30 @@ def calculate_sat_vapor_press(tempC: xr.DataArray) -> xr.DataArray:
         0.262655803e-14,
     ]
 
-    mask_water = (tempC >= 0.0) & (tempC <= 100.0)
-    mask_ice = (tempC >= -75.0) & (tempC < 0.0)
+    mask_water = (temp >= 0.0) & (temp <= 100.0)
+    mask_ice = (temp >= -75.0) & (temp < 0.0)
 
-    esat = xr.full_like(tempC, np.nan)
+    esat = xr.full_like(temp, np.nan)
 
-    esat = esat.where(~mask_water, poly_eval(tempC, A_WATER))
-    esat = esat.where(~mask_ice, poly_eval(tempC, A_ICE))
+    esat = esat.where(~mask_water, poly_eval(temp, _A_WATER))
+    esat = esat.where(~mask_ice, poly_eval(temp, _A_ICE))
 
     return esat
 
 
 def calculate_vapor_pressure(
-    RH: xr.DataArray, sat_vapor_pressure: xr.DataArray
+    rel_hum: xr.DataArray, sat_vapor_pressure: xr.DataArray
 ) -> xr.DataArray:
     """Calculate vapor pressure [Pa]
 
     Args:
-        RH (xr.DataArray): relative humidity [%]
+        rel_hum (xr.DataArray): relative humidity [%]
         sat_vapor_pressure (xr.DataArray): saturation vapor pressure [Pa]
 
     Returns:
         xr.DataArray: vapor pressure [Pa]
     """
-    return (RH / 100) * sat_vapor_pressure
+    return (rel_hum / 100) * sat_vapor_pressure
 
 
 def calculate_net_radiation(
@@ -312,7 +312,7 @@ def calculate_net_radiation(
 
 def calculate_penman_monteith_pet(
     wind_10m: xr.DataArray,
-    tempC: xr.DataArray,
+    temp: xr.DataArray,
     rh: xr.DataArray,
     g: xr.DataArray,
     flds: xr.DataArray,
@@ -328,7 +328,7 @@ def calculate_penman_monteith_pet(
 
     Args:
         wind_10m (xr.DataArray): 10-m wind speed [m/s]
-        tempC (xr.DataArray): air temperature [degrees C]
+        temp (xr.DataArray): air temperature [degrees C]
         rh (xr.DataArray): relative humidity [%]
         g (xr.DataArray): ground heat flux [W/m2]
         flds (xr.DataArray): downward longwave radiation [W/m2]
@@ -346,13 +346,13 @@ def calculate_penman_monteith_pet(
         xr.DataArray: potential evapotranspiration [mm]
     """
 
-    GAMMA = 0.066  # Psychrometric constant [kPa/°C]
+    _GAMMA = 0.066  # Psychrometric constant [kPa/°C]
 
     # calculate 2-m wind speed [m/s]
     u2 = wind_10m * (4.87 / (np.log(67.8 * 10 - 5.42)))
 
     # saturation vapor pressure [Pa]
-    esat = calculate_sat_vapor_press(tempC)
+    esat = calculate_sat_vapor_press(temp)
 
     # actual vapor pressure [Pa]
     eact = calculate_vapor_pressure(rh, esat)
@@ -372,16 +372,16 @@ def calculate_penman_monteith_pet(
     # ground heat flux
     g_mjm2 = g * 86400 / 1e6  # convert to MJ/m2/day
 
-    delta = (4098 * (esat_kpa)) / ((tempC + 237.3) ** 2)
+    delta = (4098 * (esat_kpa)) / ((temp + 237.3) ** 2)
 
     numerator = (0.408 * delta * (rn - g_mjm2)) + (
-        GAMMA * (900 / (tempC + 273.15)) * u2 * vpd
+        _GAMMA * (900 / (temp + 273.15)) * u2 * vpd
     )
     if co2_fert:
         co2 = (pco2 / pbot) * 1e6  # [ppm CO2]
-        denominator = delta + GAMMA * (1 + u2 * (0.34 + (rs_slope / 208) * (co2 - 300)))
+        denominator = delta + _GAMMA * (1 + u2 * (0.34 + (rs_slope / 208) * (co2 - 300)))
     else:
-        denominator = delta + GAMMA * (1 + 0.34 * u2)
+        denominator = delta + _GAMMA * (1 + 0.34 * u2)
 
     return numerator / denominator
 
@@ -414,11 +414,11 @@ def get_holdridge_climate(
     frost_days = get_frost_days(frost_temp, frequency=frost_frequency)
     frost_days.name = "frost_days"
 
-    tempC = ds.TSA - 273.15
+    temp = ds.TSA - 273.15
 
     # calculate biotemperature and MAT
-    biotemperature = calculate_biotemperature(tempC)
-    mean_annual_temp = calculate_annual_mean(tempC).to_dataset(name="tempC")
+    biotemperature = calculate_biotemperature(temp)
+    mean_annual_temp = calculate_annual_mean(temp).to_dataset(name="tempC")
 
     # calculate annual precipitation
     precipitation = calculate_annual_precip(ds.RAIN, ds.SNOW)
@@ -426,7 +426,7 @@ def get_holdridge_climate(
     # calculate PET
     pet = calculate_penman_monteith_pet(
         ds.U10,
-        tempC,
+        temp,
         ds.RH2M,
         ds.FGR,
         ds.FLDS,
@@ -480,7 +480,8 @@ def get_rolling_data(
     da_rolling = da_rolling.sel(year=slice(new_start, new_end))
 
     return da_rolling
-    
+
+
 def get_average_hlz_vars(lens_clim: xr.Dataset) -> xr.Dataset:
     """Average bioclimatic values across an ensemble
 
@@ -490,12 +491,12 @@ def get_average_hlz_vars(lens_clim: xr.Dataset) -> xr.Dataset:
     Returns:
         xr.Dataset: output average dataset
     """
-    
-    vars = ['biotemperature', 'precipitation', 'pet_ratio', 'frost_days', 'tempC']
+
+    variables = ["biotemperature", "precipitation", "pet_ratio", "frost_days", "tempC"]
     average_dat = xr.Dataset()
-    for variable in vars:
-        average_dat[variable] = lens_clim[variable].mean(dim='ensemble')
-    average_dat['frost_free'] = get_frost_free(average_dat.frost_days)
+    for variable in variables:
+        average_dat[variable] = lens_clim[variable].mean(dim="ensemble")
+    average_dat["frost_free"] = get_frost_free(average_dat.frost_days)
 
     return average_dat
 
