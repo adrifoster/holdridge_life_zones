@@ -1,5 +1,5 @@
 data/
-final_data/
+old_data/
 plots/
 .DS_Store
 __pycache__/

@@ -1,12 +1,11 @@
-"""Functions for general analysis"""
+"""Functions for post-processing of Holdridge Life Zones data"""
 
 import numpy as np
 import xarray as xr
 import pandas as pd
 from scipy.stats import linregress
-from collections import Counter
 from scipy.spatial import cKDTree
-from scipy.stats import entropy, mode
+from scipy.stats import mode
 from scipy import stats
 
 from holdridge_life_zones import config
