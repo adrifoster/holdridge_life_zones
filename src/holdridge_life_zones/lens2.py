@@ -231,7 +231,11 @@ def preprocess_lats(ds: xr.Dataset) -> xr.Dataset:
 
 def ensure_list(x):
     """Ensures x is a list"""
-    return x if isinstance(x, (list, tuple)) else [x]
+    if isinstance(x, str):
+        return [x]
+    if isinstance(x, np.ndarray):
+        return x.tolist()
+    return list(x) if isinstance(x, (list, tuple, set)) else [x]
 
 
 def preprocess(
@@ -285,11 +289,23 @@ def get_lens2_data(
     fields = ensure_list(fields)
 
     out_ds = xr.Dataset()
+    reference_ensembles = None
+    
     for field in fields:
-        files, _ = get_lens2_files(
+        files, valid_ensembles = get_lens2_files(
             ensembles, field, first_year, last_year, ssp, frequency, component
         )
-
+        if reference_ensembles is None:
+            reference_ensembles = valid_ensembles 
+        elif valid_ensembles != reference_ensembles:
+            missing = set(reference_ensembles) - set(valid_ensembles)
+            extra = set(valid_ensembles) - set(reference_ensembles)
+            raise ValueError(
+                f"Ensemble membership for field '{field}' does not match the first "
+                f"field ('{fields[0]}'). "
+                f"Missing: {sorted(missing)}; unexpected: {sorted(extra)}. "
+                "Cannot concatenate fields with differing ensemble members."
+            )
         data_sets = []
         for file_list in files:
             data_sets.append(
@@ -310,6 +326,7 @@ def get_lens2_data(
                 )
             )
         ds_field = xr.concat(data_sets, dim="ensemble")
+        ds_field = ds_field.assign_coords(ensemble=valid_ensembles)
 
         out_ds[field] = ds_field[field]
 

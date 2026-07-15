@@ -339,7 +339,7 @@ def calculate_penman_monteith_pet(
         pco2 (xr.DataArray): atmospheric partial pressure of CO2 [Pa]
         co2_fert (bool, optional): whether to adjust PET for CO2 fertilization.
                                 Defaults to True
-        pco2 (float, optional): slope of stomatal resistance to CO2 concentration.
+        rs_slope (float, optional): slope of stomatal resistance to CO2 concentration.
                                 Defaults to 0.05
 
     Returns:

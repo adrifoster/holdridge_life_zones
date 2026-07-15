@@ -1,10 +1,9 @@
 """Main functions for doing analyses"""
 
 import dask
-import xarray as xr
 
-import holdridge_life_zones.climate as clim
-import holdridge_life_zones.lens2 as lens
+from holdridge_life_zones import climate
+from holdridge_life_zones import lens2
 
 
 def process_ensemble(ensemble, first_year, last_year, frost_fields, frost_freq,
@@ -13,14 +12,14 @@ def process_ensemble(ensemble, first_year, last_year, frost_fields, frost_freq,
     
     # frost data
     with dask.config.set(**{'array.slicing.split_large_chunks': True}):
-       ds_frost = lens.get_lens2_data([ensemble], frost_fields,
+       ds_frost = lens2.get_lens2_data([ensemble], frost_fields,
                                        first_year, last_year, frequency=frost_freq,
                                        component=frost_comp, ssp=ssp,
                                        preprocess_latitudes=preprocess_lats)
     
     # monthly
     with dask.config.set(**{'array.slicing.split_large_chunks': True}):
-        ds = lens.get_lens2_data([ensemble], monthly_lnd_fields,
+        ds = lens2.get_lens2_data([ensemble], monthly_lnd_fields,
                                  first_year, last_year, ssp=ssp,
                                  preprocess_latitudes=preprocess_lats)
         
@@ -31,7 +30,7 @@ def process_ensemble(ensemble, first_year, last_year, frost_fields, frost_freq,
     
     # calculate annual variables
     print("Calculating annual variables...")
-    clim_dat = clim.get_holdridge_climate(ds, ds_frost, frost_temp_var=frost_fields[0],
+    clim_dat = climate.get_holdridge_climate(ds, ds_frost, frost_temp_var=frost_fields[0],
                                           frost_frequency=frost_freq)
     
     # compute
@@ -45,6 +44,6 @@ def process_ensemble(ensemble, first_year, last_year, frost_fields, frost_freq,
     out_dat['ensemble'] = [ensemble]
     
     ds.close()
-    # ds_hourly.close()
+    ds_frost.close()
     
     return out_dat

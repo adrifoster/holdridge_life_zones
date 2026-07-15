@@ -1413,17 +1413,8 @@ def plot_split_diff(obs_stat, null_stats):
     ax.grid(alpha=0.3, ls='--', lw=0.5)
     ax.legend(frameon=False, fontsize=9, loc='upper left')
     fig.tight_layout()
-    
-def plot_split_diff_map(diff_obs, null):
-    fig, axes = plt.subplots(1, 2, figsize=(14, 4),
-                             subplot_kw={'projection': ccrs.Robinson()})
-    for ax, d, t in zip(axes,
-                        [diff_obs, null],
-                        ['observed (biomass burning split)', 'one random split']):
-        pcm = map_function(ax, d, t, cmap='RdBu_r', vmin=-0.5, vmax=0.5)
-        ax.gridlines(draw_labels=False, dms=True, x_inline=False, y_inline=False)
-        ax.set_extent([-180, 180, -60, 89], crs=ccrs.PlateCarree())
-        
+
+
 def plot_boundary_migration_compare(df_smoothed, df_standard):
     
     

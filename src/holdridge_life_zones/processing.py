@@ -420,12 +420,10 @@ def last_persistent_point_ens(da_point, min_years=10):
     years = da_point['year'].values
     num_ens = len(ens_coords)
 
-    # Initialize output arrays
     final_zone = np.full(num_ens, np.nan)
     first_year = np.full(num_ens, np.nan)
     n_changes  = np.full(num_ens, np.nan)
 
-    # Extract raw values once for speed
     arr = da_point.values # shape: (ensemble, year)
 
     for e in range(num_ens):
@@ -434,10 +432,8 @@ def last_persistent_point_ens(da_point, min_years=10):
         if np.all(np.isnan(series)):
             continue
 
-        # Use your existing RLE function
         vals, lens, starts = rle_int(series)
 
-        # Identify runs meeting the threshold
         persistence_mask = lens > min_years
         idxs = np.where(persistence_mask)[0]
 
@@ -448,7 +444,6 @@ def last_persistent_point_ens(da_point, min_years=10):
             first_year[e] = years[starts[final_idx]]
             n_changes[e]  = np.sum(idxs < final_idx)
 
-    # Wrap in xarray for convenience
     return (
         xr.DataArray(final_zone, coords={'ensemble': ens_coords}, dims=('ensemble'), name='final_zone'),
         xr.DataArray(first_year, coords={'ensemble': ens_coords}, dims=('ensemble'), name='year_persist'),
