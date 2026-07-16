@@ -4,4 +4,4 @@ version = "0.1.0"
 description = "Tools for Holdridge Life Zones + CESM LENS2 processing"
 authors = [{ name = "Adrianna Foster" }]
 readme = "README.md"
-requires-python = ">=3.9"
+requires-python = ">=3.10"

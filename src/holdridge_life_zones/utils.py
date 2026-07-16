@@ -1,7 +1,10 @@
 """Utility functions"""
 
+from pathlib import Path
+import os
 import xarray as xr
-
+import pandas as pd
+import numpy as np
 
 def map_to_int(da: xr.DataArray, labels: list[str]) -> xr.DataArray:
     """Maps a string data array to an integer based on ordered input list
@@ -24,3 +27,29 @@ def map_to_int(da: xr.DataArray, labels: list[str]) -> xr.DataArray:
     )
 
     return zones
+
+def load_zone_style(data_dir: str | Path) -> dict:
+    """Load consolidated-zone colors and labels for figures.
+    
+    Args:
+        data_dir (str): path to holdridge_zones.csv file 
+    
+    Returns:
+        dict: dict with keys: 'zones', 'colors', 'color_dict', 'label_dict'
+
+    """
+    df = pd.read_csv(os.path.join(data_dir, "holdridge_zones.csv"))
+    collapsed = (
+        df[["collapsed_zone", "collapsed_zone_index", "collapsed_color"]]
+        .drop_duplicates()
+        .sort_values("collapsed_zone_index")
+    )
+    zones = collapsed["collapsed_zone"].to_numpy()
+    colors = collapsed["collapsed_color"].to_numpy()
+    idx = np.arange(len(colors))
+    return {
+        "zones": zones,
+        "colors": colors,
+        "color_dict": dict(zip(idx, colors)),
+        "label_dict": dict(zip(idx, zones)),
+    }

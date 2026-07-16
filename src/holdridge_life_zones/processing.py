@@ -3,10 +3,9 @@
 import numpy as np
 import xarray as xr
 import pandas as pd
-from scipy.stats import linregress
-from scipy.spatial import cKDTree
-from scipy.stats import mode
 from scipy import stats
+from scipy.stats import linregress, mode
+from scipy.spatial import cKDTree
 
 from holdridge_life_zones import config
 
@@ -157,6 +156,39 @@ def get_climate_trends(ens_dat: xr.Dataset, temp_var='biotemperature') -> xr.Dat
                            compat='no_conflicts')
     
     return combined_ds.drop_vars('time')
+
+def modal_agreement(ds, var, index):
+    """
+    For a DataArray with an 'ensemble' dimension,
+    returns (modal_zone, agreement_fraction).
+    """
+    
+    vals = ds[var].values  
+    
+    mode_result = mode(vals, axis=index, keepdims=True)
+    modal_zone = mode_result.mode.squeeze(axis=index)      
+    modal_count = mode_result.count.squeeze(axis=index)    
+    
+    n_ensemble = ds[var].sizes['ensemble']
+    agreement_frac = modal_count / n_ensemble
+    coords = {
+    'year': ds.year,
+    'lat':  ds.lat,
+    'lon':  ds.lon,
+    }
+    modal_zone_da = xr.DataArray(
+        modal_zone,
+        coords=coords,
+        dims=['year', 'lat', 'lon'],
+        name='modal_zone'
+    )
+    agree_frac_da = xr.DataArray(
+        agreement_frac,
+        coords=coords,
+        dims=['year', 'lat', 'lon'],
+        name='modal_zone'
+    )
+    return modal_zone_da, agree_frac_da
 
 
 def sum_land_area(hlz_ds: xr.Dataset, variable: str, holdridge_zones: list[str]) -> xr.Dataset:
@@ -542,42 +574,6 @@ def get_climate_ensemble_trends(lens_clim, start_year=2000, end_year=2099,
         trend_dat.append(get_climate_trends(sub, temp_var=temp_var))
     return xr.concat(trend_dat, dim='ensemble')
 
-def get_perc_land_area(da, zone, land_area, landfrac, year, type='equals'):
-
-    da_sub = da.sel(year=year)
-
-    land_weight = land_area.where(landfrac > 0)
-    land_weight = land_weight.where(land_weight.lat > -60.0)
-    total_area = land_weight.sum()
-
-    if type == 'equals':
-        zone_mask = da_sub == zone
-    elif type == 'gt':
-        zone_mask = da_sub > zone
-    elif type == 'lt':
-        zone_mask = da_sub < zone
-        
-    dat = zone_mask*land_weight
-    prop_dat = dat.sum(dim=['lat', 'lon'])/total_area
-
-    return prop_dat
-
-
-def get_perc_land_change(da, land_area, landfrac, y1, y2):
-
-    da1 = da.sel(year=y1)
-    da2 = da.sel(year=y2)
-
-    land_weight = land_area.where(landfrac > 0)
-    land_weight = land_weight.where(land_weight.lat > -60.0)
-    total_area = land_weight.sum()
-
-    changed = da1 != da2
-    dat = changed*land_weight
-    prop_dat = dat.sum(dim=['lat', 'lon'])/total_area
-
-    return prop_dat
-
 
 def majority_fraction(x):
     """x is 1D array of zones for all ensemble members at one gridcell"""
@@ -894,38 +890,6 @@ def bundle_climate_space(clim_space, nyrs_data):
     
     return out_ds
 
-def modal_agreement(ds, var, index):
-    """
-    For a DataArray with an 'ensemble' dimension,
-    returns (modal_zone, agreement_fraction).
-    """
-    
-    vals = ds[var].values  
-    
-    mode_result = mode(vals, axis=index, keepdims=True)
-    modal_zone = mode_result.mode.squeeze(axis=index)      
-    modal_count = mode_result.count.squeeze(axis=index)    
-    
-    n_ensemble = ds[var].sizes['ensemble']
-    agreement_frac = modal_count / n_ensemble
-    coords = {
-    'year': ds.year,
-    'lat':  ds.lat,
-    'lon':  ds.lon,
-    }
-    modal_zone_da = xr.DataArray(
-        modal_zone,
-        coords=coords,
-        dims=['year', 'lat', 'lon'],
-        name='modal_zone'
-    )
-    agree_frac_da = xr.DataArray(
-        agreement_frac,
-        coords=coords,
-        dims=['year', 'lat', 'lon'],
-        name='modal_zone'
-    )
-    return modal_zone_da, agree_frac_da
 
 def build_scenario_df(df_126, df_245, df_370):
 
@@ -960,120 +924,7 @@ def get_prop_diff(df_diff):
 
     return df_prop
     
-def print_prop_land_area_diff(ds, variable, y0=2000, y1=2050, y2=2095):
     
-    # total percent of land change
-    prop_2000_2050 = get_perc_land_change(ds[variable],
-                                     ds.land_area,
-                                     ds.landfrac,
-                                     y0, y1)
-    
-    prop_2000_2100 = get_perc_land_change(ds[variable],
-                                     ds.land_area,
-                                     ds.landfrac,
-                                     y0, y2)
-        
-    print(f"Proportion changed from {y0} - {y1}:")
-    print(f"5th: {(prop_2000_2050.quantile(0.05, dim='ensemble').values)*100.0:.0f}%")
-    print(f"25th: {(prop_2000_2050.quantile(0.25, dim='ensemble').values)*100.0:.0f}%")
-    print(f"Mean: {(prop_2000_2050.mean(dim='ensemble').values)*100.0:.0f}%")
-    print(f"SD: {(prop_2000_2050.std(dim='ensemble').values)*100.0:.0f}%")
-    print(f"75th: {(prop_2000_2050.quantile(0.75, dim='ensemble').values)*100.0:.0f}%")
-    print(f"95th: {(prop_2000_2050.quantile(0.95, dim='ensemble').values)*100.0:.0f}%")
-    
-    print(" ")
-    print(f"Proportion changed from {y0} - {y2}:")
-    print(f"5th: {(prop_2000_2100.quantile(0.05, dim='ensemble').values)*100.0:.0f}%")
-    print(f"25th: {(prop_2000_2100.quantile(0.25, dim='ensemble').values)*100.0:.0f}%")
-    print(f"Mean: {(prop_2000_2100.mean(dim='ensemble').values)*100.0:.0f}%")
-    print(f"SD: {(prop_2000_2100.std(dim='ensemble').values)*100.0:.0f}%")
-    print(f"75th: {(prop_2000_2100.quantile(0.75, dim='ensemble').values)*100.0:.0f}%")
-    print(f"95th: {(prop_2000_2100.quantile(0.95, dim='ensemble').values)*100.0:.0f}%")
-    
-    
-def print_prop_land_area(ds, variable, zone, y1=2050, y2=2095, type='equals'):
-    
-    # total percent of land change
-    prop_2050 = get_perc_land_area(ds[variable], zone,
-                                     ds.land_area,
-                                     ds.landfrac,
-                                     y1, type=type)
-    
-    prop_2100 = get_perc_land_area(ds[variable], zone,
-                                     ds.land_area,
-                                     ds.landfrac,
-                                     y2, type=type)
-    
-    iqr_2050 = (prop_2050.quantile(0.75, dim='ensemble').values)*100.0 - (prop_2050.quantile(0.25, dim='ensemble').values)*100.0 
-    iqr_2100 = (prop_2100.quantile(0.75, dim='ensemble').values)*100.0 - (prop_2100.quantile(0.25, dim='ensemble').values)*100.0 
-
-    print(f"Proportion by {y1}:")
-    print(f"5th: {(prop_2050.quantile(0.5, dim='ensemble').values)*100.0:.0f}%")
-    print(f"Mean: {(prop_2050.mean(dim='ensemble').values)*100.0:.0f}%")
-    print(f"95th: {(prop_2050.quantile(0.95, dim='ensemble').values)*100.0:.0f}%")
-    print(f"SD: {(prop_2050.std(dim='ensemble').values)*100.0:.0f}%")
-    
-    print(" ")
-    print(f"Proportion by {y2}:")
-    print(f"5th: {(prop_2100.quantile(0.5, dim='ensemble').values)*100.0:.0f}%")
-    print(f"Mean: {(prop_2100.mean(dim='ensemble').values)*100.0:.0f}%")
-    print(f"95th: {(prop_2100.quantile(0.95, dim='ensemble').values)*100.0:.0f}%")
-    print(f"SD: {(prop_2100.std(dim='ensemble').values)*100.0:.0f}%")
-
-
-def print_change_props(df, zone_name):
-    df_sub = df[df.zone_name == zone_name].copy()
-    
-    iqr_2050 = df_sub.prop_midcentury.quantile(0.75) - df_sub.prop_midcentury.quantile(0.25)
-    iqr_2100 = df_sub.prop_future.quantile(0.75) - df_sub.prop_future.quantile(0.25)
-    sd2_2050 = df_sub.prop_midcentury.quantile(0.975) - df_sub.prop_midcentury.quantile(0.025)
-    sd2_2100 = df_sub.prop_future.quantile(0.975) - df_sub.prop_future.quantile(0.025)
-    sd_2050 = df_sub.prop_midcentury.std()
-    sd_2100 = df_sub.prop_future.std()
-    
-    print(f"Proportion changed from 2000 - 2050:")
-    print(f"5th: {(df_sub.prop_midcentury.quantile(0.05)):.0f}%")
-    print(f"Mean: {(df_sub.prop_midcentury.mean()):.0f}%")
-    print(f"95th: {(df_sub.prop_midcentury.quantile(0.95)):.0f}%")
-    print(f"SD: {(sd_2050):.0f}%")
-    
-    print(" ")
-    print(f"Proportion changed from 2050 - 2100:")
-    print(f"5th: {(df_sub.prop_future.quantile(0.05)):.0f}%")
-    print(f"Mean: {(df_sub.prop_future.mean()):.0f}%")
-    print(f"95th: {(df_sub.prop_future.quantile(0.95)):.0f}%")
-    print(f"SD: {(sd_2100):.0f}%")
-    
-def print_gross_change_props(df, zone_name, y1=2050, y2=2095):
-    df_sub = df[df.zone_name == zone_name].copy()
-    df_y1 = df_sub[df_sub.year == y1].copy()
-    df_y2 = df_sub[df_sub.year == y2].copy()
-        
-    print(f"Proportion gained from 2000 - 2050:")
-    print(f"5th: {(df_y1.prop_gain_p05.values[0]):.0f}%")
-    print(f"Mean: {(df_y1.prop_gain_mean.values[0]):.0f}%")
-    print(f"95th: {(df_y1.prop_gain_p95.values[0]):.0f}%")
-    
-    print(" ")
-    print(f"Proportion lost from 2000 - 2050:")
-    print(f"5th: {(df_y1.prop_loss_p05.values[0]):.0f}%")
-    print(f"Mean: {(df_y1.prop_loss_mean.values[0]):.0f}%")
-    print(f"95th: {(df_y1.prop_loss_p95.values[0]):.0f}%")
-    
-    print("------------------------------------------------")
-    
-    print(f"Proportion gained from 2000 - 2095:")
-    print(f"5th: {(df_y2.prop_gain_p05.values[0]):.0f}%")
-    print(f"Mean: {(df_y2.prop_gain_mean.values[0]):.0f}%")
-    print(f"95th: {(df_y2.prop_gain_p95.values[0]):.0f}%")
-    
-    print(" ")
-    print(f"Proportion lost from 2000 - 2095:")
-    print(f"5th: {(df_y2.prop_loss_p05.values[0]):.0f}%")
-    print(f"Mean: {(df_y2.prop_loss_mean.values[0]):.0f}%")
-    print(f"95th: {(df_y2.prop_loss_p95.values[0]):.0f}%")
-    
-
 def get_boundary_cells(zone_map, zone_id, landmask):
     """
     Find cells that are ON THE EDGE of zone_id —
