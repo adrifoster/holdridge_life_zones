@@ -10,7 +10,6 @@ from .config import get_tape, get_top_dir, get_hist_member
 
 _YEAR_SSP_FIRST = 2015
 
-
 def get_all_lens2_ensembles(ssp: str = "BSSP370") -> list[str]:
     """Returns list of all ensemble strings for requested SSP scenario
 
