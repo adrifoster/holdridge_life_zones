@@ -1333,13 +1333,12 @@ def plot_trend(
                 transform=ccrs.PlateCarree(),
             )
 
-def plot_prop_land_area_prob(years, mid_probs, high_probs):
+def plot_prop_land_area_prob(df):
 
     fig, ax = plt.subplots(figsize=(7, 5))
 
-    ax.plot(years, mid_probs, c="#70A0CD", lw=2, label="Moderate (0.2–0.6) probability")
-
-    ax.plot(years, high_probs, c="#C47900", lw=2, label="High (>0.8) probability")
+    ax.plot(df["year"], df["mid_prob"], c="#70A0CD", lw=2, label="Moderate (0.2–0.6) probability")
+    ax.plot(df["year"], df["high_prob"], c="#C47900", lw=2, label="High (>0.8) probability")
 
     ax.set_xlim(2000, 2095)
     ax.set_ylim(0, 40)
@@ -1590,8 +1589,6 @@ def plot_dominant_driver(dominant, margin=None):
         bbox_to_anchor=(1.2, 0.4),
     )
     ax.set_extent([-180, 180, -60, 89], crs=ccrs.PlateCarree())
-
-    THRESH = 0.1  # tune based on the percentiles above
 
     if margin is not None:
         ax.contourf(

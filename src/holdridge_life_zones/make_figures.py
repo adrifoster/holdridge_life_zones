@@ -124,6 +124,19 @@ def plot_figure4(data_dir, out_dir):
     decades = [2000, 2020, 2040, 2060, 2080, 2100]
     plotting.plot_persistent_zone_changes(prob_370.num_changes, decades)
     plt.savefig(out_dir / 'Figure4.png', dpi=300, bbox_inches='tight')
+    
+    
+def plot_suppfigure7(data_dir, out_dir):
+    prob_df = pd.read_csv(data_dir / "prob_persistent_370.csv")
+    plotting.plot_prop_land_area_prob(prob_df)
+    plt.savefig(out_dir / 'FigureS7.png', dpi=300, bbox_inches='tight')
+    
+    
+def plot_suppfigure8(data_dir, out_dir):
+    agree_frac = xr.open_dataset(data_dir / "agree_frac_370_2095.nc")
+    plotting.plot_classification_agreement(agree_frac.modal_zone)
+    plt.savefig(out_dir / 'FigureS8.png', dpi=300, bbox_inches='tight')
+
 
 def main():
     #style = load_zone_style(DATA)
