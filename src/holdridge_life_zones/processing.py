@@ -1,6 +1,7 @@
 """Functions for post-processing of Holdridge Life Zones data"""
 
 from pathlib import Path
+import datetime
 import numpy as np
 import xarray as xr
 import pandas as pd
@@ -13,6 +14,7 @@ from holdridge_life_zones import config
 from holdridge_life_zones import climate
 from holdridge_life_zones import lens2
 
+ANTARCTICA_LAT = -60.0
 
 def process_scenario(
     ensembles: list[str],
@@ -312,33 +314,23 @@ def get_climate_trends(ens_dat: xr.Dataset, temp_var="biotemperature") -> xr.Dat
     return combined_ds.drop_vars("time")
 
 
-def modal_agreement(ds, var, index):
+def modal_agreement(ds, var):
     """
     For a DataArray with an 'ensemble' dimension,
     returns (modal_zone, agreement_fraction).
     """
-
+    axis = ds[var].get_axis_num('ensemble')
     vals = ds[var].values
-
-    mode_result = mode(vals, axis=index, keepdims=True)
-    modal_zone = mode_result.mode.squeeze(axis=index)
-    modal_count = mode_result.count.squeeze(axis=index)
-
-    n_ensemble = ds[var].sizes["ensemble"]
-    agreement_frac = modal_count / n_ensemble
-    coords = {
-        "year": ds.year,
-        "lat": ds.lat,
-        "lon": ds.lon,
-    }
-    modal_zone_da = xr.DataArray(
-        modal_zone, coords=coords, dims=["year", "lat", "lon"], name="modal_zone"
-    )
-    agree_frac_da = xr.DataArray(
-        agreement_frac, coords=coords, dims=["year", "lat", "lon"], name="modal_zone"
-    )
-    return modal_zone_da, agree_frac_da
-
+    mode_result = mode(vals, axis=axis, keepdims=True)
+    modal_zone = mode_result.mode.squeeze(axis=axis)
+    modal_count = mode_result.count.squeeze(axis=axis)
+    agreement = modal_count / ds[var].sizes["ensemble"]
+    
+    out_dims = [d for d in ds[var].dims if d != 'ensemble']
+    coords = {d: ds[d] for d in out_dims}
+    
+    return (xr.DataArray(modal_zone, coords=coords, dims=out_dims, name='modal_zone').to_dataset(),
+            xr.DataArray(agreement, coords=coords, dims=out_dims, name='agreement_fraction').to_dataset())
 
 def sum_land_area(
     hlz_ds: xr.Dataset, variable: str, holdridge_zones: list[str]
@@ -357,7 +349,7 @@ def sum_land_area(
     dat = []
     for i, _ in enumerate(holdridge_zones):
         sub = xr.where(hlz_ds[variable] == i, 1, 0)
-        land_area = sub * hlz_ds["land_area"].where(hlz_ds.lat > -60)
+        land_area = sub * hlz_ds["land_area"].where(hlz_ds.lat > ANTARCTICA_LAT)
         land_sum = land_area.sum(dim=["lat", "lon"]).to_dataset(name="zone_area")
         dat.append(land_sum)
     land_zones = xr.concat(dat, dim="zone_name")
@@ -462,7 +454,7 @@ def get_transition_matrix(
         pd.DataFrame: transition matrix
     """
 
-    ds = ds.where(ds.lat > -60.0)
+    ds = ds.where(ds.lat > ANTARCTICA_LAT)
     ds_start = ds.sel(year=tstart)[variable]
     ds_end = ds.sel(year=tend)[variable]
     ds_land_area = ds.land_area
@@ -895,7 +887,7 @@ def compute_displacement_one_zone(zone, hlz_ds, variable, year0=2000, year1=2095
     z1 = hlz_ds[variable].sel(year=year1)
 
     # extract lat/lon arrays, adjusting lon to [-180, 180]
-    mask = (hlz_ds.landmask == 1) & (hlz_ds.lat > -60)
+    mask = (hlz_ds.landmask == 1) & (hlz_ds.lat > ANTARCTICA_LAT)
     lats = z0.lat.values
     lons = np.where(z0.lon.values > 180, z0.lon.values - 360, z0.lon.values)
 
@@ -935,7 +927,7 @@ def compute_displacement_one_zone(zone, hlz_ds, variable, year0=2000, year1=2095
     for (i, j), d in zip(origin_idx, gc_dists):
         displacement_km[i, j] = d
 
-    valid_mask = (hlz_ds.landmask == 1) & (hlz_ds.lat > -60) & (hlz_ds.landfrac > 0.0)
+    valid_mask = (hlz_ds.landmask == 1) & (hlz_ds.lat > ANTARCTICA_LAT) & (hlz_ds.landfrac > 0.0)
 
     disp_da = xr.DataArray(displacement_km, coords=z0.coords, dims=z0.dims, name="dist")
 
@@ -953,7 +945,7 @@ def compute_displacement(
     z1 = hlz_ds[variable].sel(year=year1).sel(ensemble=ensemble)
 
     # extract lat/lon arrays, adjusting lon to [-180, 180]
-    mask = (hlz_ds.landmask == 1) & (hlz_ds.lat > -60)
+    mask = (hlz_ds.landmask == 1) & (hlz_ds.lat > ANTARCTICA_LAT)
     lats = z0.lat.values
     lons = np.where(z0.lon.values > 180, z0.lon.values - 360, z0.lon.values)
 
@@ -995,7 +987,7 @@ def compute_displacement(
         for (i, j), d in zip(origin_idx, gc_dists_capped):
             displacement_km[i, j] = d
 
-    valid_mask = (hlz_ds.landmask == 1) & (hlz_ds.lat > -60) & (hlz_ds.landfrac > 0.0)
+    valid_mask = (hlz_ds.landmask == 1) & (hlz_ds.lat > ANTARCTICA_LAT) & (hlz_ds.landfrac > 0.0)
 
     disp_da = xr.DataArray(displacement_km, coords=z0.coords, dims=z0.dims, name="dist")
 
@@ -1022,7 +1014,7 @@ def calc_migration_distance(hlz_ens, var, indices, max_distance_km=5000):
 def get_prob_exceedance_area(lens_clim, exceed_dat):
 
     land_weight = lens_clim.land_area.where(lens_clim.landfrac > 0)
-    land_weight = land_weight.where(land_weight.lat > -60.0)
+    land_weight = land_weight.where(land_weight.lat > ANTARCTICA_LAT)
     total_area = land_weight.sum()
 
     dat = exceed_dat * land_weight
@@ -1053,7 +1045,7 @@ def get_unique_biome_counts(da, landfrac):
         output_dtypes=[int],
     )
     da = unique_counts.unstack("pixel")
-    return da.where(landfrac > 0).where(da.lat > -60)
+    return da.where(landfrac > 0).where(da.lat > ANTARCTICA_LAT)
 
 
 def calculate_ensemble_entropy(da, landfrac):
@@ -1071,11 +1063,11 @@ def calculate_ensemble_entropy(da, landfrac):
         p = (da == biome_id).sum(dim="ensemble") / total_members
         term = -p * np.log(p.where(p > 0))
         entropy += term.fillna(0)
-    entropy = entropy.where(landfrac > 0).where(entropy.lat > -60)
+    entropy = entropy.where(landfrac > 0).where(entropy.lat > ANTARCTICA_LAT)
     return entropy
 
 
-def bundle_climate_space(clim_space, nyrs_data):
+def bundle_climate_space(clim_space, nyrs_data, tstart, tend):
 
     clim_trend_mn = clim_space.climate_trend.mean(dim="ensemble")
     clim_trend_sd = clim_space.climate_trend.std(dim="ensemble")
@@ -1111,6 +1103,38 @@ def bundle_climate_space(clim_space, nyrs_data):
             "aridity_trend_s2n": aridity_trend_s2n,
         }
     )
+    
+    AXIS = {
+        "climate": ("climate-space", "1"),
+        "biotemp": ("biotemperature", "1"),
+        "precip":  ("precipitation", "1"),
+        "aridity": ("aridity (PET/P)", "1"),
+    }
+    STAT = {
+        "mn":  "ensemble-mean change",
+        "sd":  "inter-member standard deviation of the change",
+        "s2n": "signal-to-noise ratio abs(mean / standard deviation)",
+    }
+
+    for var in out_ds.data_vars:
+        axis_key = var.split("_trend_")[0]
+        stat_key = var.split("_trend_")[-1]
+        long, base_unit = AXIS[axis_key]
+        stat_long = STAT[stat_key]
+
+        units = "1" if stat_key == "s2n" else base_unit
+
+        out_ds[var].attrs.pop("cell_methods", None)
+        out_ds[var].attrs.update({
+            "long_name": f"{long} change ({stat_long}): {tstart}-{tend}",
+            "description": (
+                f"{stat_long} of log2-transformed {long}, "
+                f"total change from {tstart} to {tend}. "
+                f"A value of 1 corresponds to a doubling or halving. "
+                f"Percent change = (2^value - 1) x 100."
+            ),
+            "units": units,
+        })
 
     return out_ds
 
@@ -1300,17 +1324,14 @@ def format_coordinates(lat, lon):
     return f"{lat_val:.2f}°{lat_dir}, {lon_val:.2f}°{lon_dir}"
 
 
-def get_site_das(sites, names, plumber_sites, da):
+def get_site_das(names, lat_lons, da):
     da_list = []
     name_list = []
-    for i, site in enumerate(sites):
-        sub_df = plumber_sites[plumber_sites.Site == site]
-        site_lat = sub_df.Lat.values[0]
-        site_lon = sub_df.Lon.values[0] % 360
+    for i, name in enumerate(names):
         da_list.append(
-            da.sel(lat=site_lat, method="nearest").sel(lon=site_lon, method="nearest")
+            da.sel(lat=lat_lons[i][0], method="nearest").sel(lon=lat_lons[i][1], method="nearest")
         )
-        name_list.append(f"{names[i]} ({format_coordinates(site_lat, site_lon)})")
+        name_list.append(f"{name} ({format_coordinates(lat_lons[i][0], lat_lons[i][1])})")
 
     return da_list, name_list
 
@@ -1490,22 +1511,6 @@ def get_mask(da, zone1, y1=2000, y2=2095):
     return (da_y2 != zone1) & mask_y1
 
 
-def get_total_avoiable(da_high, da_low, y1, y2, area, landfrac):
-    da_high_y1 = da_high.sel(year=y1)
-    da_high_y2 = da_high.sel(year=y2)
-    shifted_high = da_high_y1 != da_high_y2
-
-    da_low_y1 = da_low.sel(year=y1)
-    da_low_y2 = da_low.sel(year=y2)
-    shifted_low = da_low_y1 != da_low_y2
-
-    avoidable = shifted_high & ~shifted_low & (landfrac > 0.0) & (landfrac.lat > -60)
-
-    area_high = (shifted_high * area).sum(dim=["lat", "lon"]).values
-    area_avoided = (avoidable * area).sum(dim=["lat", "lon"]).values
-    return area_avoided / area_high * 100
-
-
 def get_percent_avoided_3way(da_ssp1, da_ssp2, da_ssp3, zone, y1, y2, area):
 
     s1 = get_mask(da_ssp1, zone, y1, y2)
@@ -1539,41 +1544,6 @@ def get_percent_avoided_3way(da_ssp1, da_ssp2, da_ssp3, zone, y1, y2, area):
     df["perc_stable"] = df.area_stable / df.area_zone_2000 * 100
 
     return df
-
-
-def get_percent_avoided(da_high, da_low, zone1, area):
-    shifted_high = get_mask(da_high, zone1, 2000, 2095)
-    shifted_low = get_mask(da_low, zone1, 2000, 2095)
-    was_zone = da_high.sel(year=2000) == zone1
-
-    avoidable = shifted_high & ~shifted_low & was_zone
-    committed = shifted_high & shifted_low & was_zone
-    unexpected = ~shifted_high & shifted_low & was_zone
-    stable = ~shifted_high & ~shifted_low & was_zone
-
-    area_zone_2000 = (was_zone * area).sum(dim=["lat", "lon"]).values
-    area_high = (shifted_high * area).sum(dim=["lat", "lon"]).values
-    area_avoided = (avoidable * area).sum(dim=["lat", "lon"]).values
-    area_committed = (committed * area).sum(dim=["lat", "lon"]).values
-    area_unexpected = (unexpected * area).sum(dim=["lat", "lon"]).values
-    area_stable = (stable * area).sum(dim=["lat", "lon"]).values
-
-    data = {
-        "area_zone_2000": area_zone_2000,
-        "area_high": area_high,
-        "area_avoided": area_avoided,
-        "area_committed": area_committed,
-        "area_unexpected": area_unexpected,
-        "area_stable": area_stable,
-    }
-    df = pd.DataFrame({k: np.atleast_1d(v) for k, v in data.items()})
-    df["perc_avoidable"] = df.area_avoided / df.area_zone_2000 * 100
-    df["perc_committed"] = df.area_committed / df.area_zone_2000 * 100
-    df["perc_unexpected"] = df.area_unexpected / df.area_zone_2000 * 100
-    df["perc_stable"] = df.area_stable / df.area_zone_2000 * 100
-
-    return df
-
 
 def get_prob_areas(prob_da, land_weight, total_land_area):
 
@@ -1623,6 +1593,7 @@ def get_mapped_avoidance_3way(da_ssp1, da_ssp2, da_ssp3, y1, y2, landfrac):
     classification = xr.where(ssp3_only, 1, classification)  # fully avoidable
     classification = xr.where(ssp23_only, 2, classification)  # partially avoidable
     classification = xr.where(committed, 3, classification)  # committed
+    classification = classification.to_dataset(name='classification')
 
     return classification
 
@@ -1671,7 +1642,7 @@ def calculate_gross_losses(da, y1, y2, land_weight, land_frac, zone):
 
     was_zone = da_y1 == zone
     zone_loss = (
-        (da_y1 != da_y2) & (da_y1 == zone) & (land_frac > 0.0) & (land_frac.lat > -60)
+        (da_y1 != da_y2) & (da_y1 == zone) & (land_frac > 0.0) & (land_frac.lat > ANTARCTICA_LAT)
     )
     area_zone_y1 = (was_zone * land_weight).sum(dim=["lat", "lon"])
 
@@ -1686,7 +1657,7 @@ def calculate_gross_gains(da, y1, y2, land_weight, land_frac, zone):
 
     was_zone = da_y1 == zone
     zone_gain = (
-        (da_y1 != da_y2) & (da_y2 == zone) & (land_frac > 0.0) & (land_frac.lat > -60)
+        (da_y1 != da_y2) & (da_y2 == zone) & (land_frac > 0.0) & (land_frac.lat > ANTARCTICA_LAT)
     )
 
     area_zone_y1 = (was_zone * land_weight).sum(dim=["lat", "lon"])
@@ -1821,7 +1792,7 @@ def significant_area_fraction(pval, land_weight, land_frac, alpha=0.05):
         (pval < alpha)
         .where(pval.notnull())
         .where(land_frac > 0.0)
-        .where(land_frac.lat > -60)
+        .where(land_frac.lat > ANTARCTICA_LAT)
     )
     sig_weight = sig * land_weight
     return float(
@@ -1858,7 +1829,7 @@ def get_null_diff(nchanges, baseline, smoothed_members, n_perm=200):
 
 def weighted_mad(d, land_weight, land_frac):
     """Land-area-weighted mean |difference|."""
-    d = d.where(land_frac > 0.0).where(land_frac.lat > -60)
+    d = d.where(land_frac > 0.0).where(land_frac.lat > ANTARCTICA_LAT)
     return (np.abs(d) * land_weight).sum(dim=["lat", "lon"]) / land_weight.sum(
         dim=["lat", "lon"]
     )
@@ -1866,7 +1837,19 @@ def weighted_mad(d, land_weight, land_frac):
 
 def weighted_mean(d, land_weight, land_frac):
     """Land-area-weighted mean."""
-    d = d.where(land_frac > 0.0).where(land_frac.lat > -60)
+    d = d.where(land_frac > 0.0).where(land_frac.lat > ANTARCTICA_LAT)
     return (d * land_weight).sum(dim=["lat", "lon"]) / land_weight.sum(
         dim=["lat", "lon"]
     )
+
+def add_provenance(ds, scenario, description):
+    ds.attrs.update({
+        "title": description,
+        "scenario": f"SSP{scenario[0]}-{scenario[1]}.{scenario[2]}",
+        "source_model": "CESM2",
+        "ensemble_size": {"370": 90, "245": 16, "126": 2}[scenario],
+        "created": str(datetime.date.today()),
+        "created_by": "processing.py, holdridge_life_zones",
+        "history": "Generated from CESM2-LE via GetCESM2Data + ProcessData notebooks",
+    })
+    return ds

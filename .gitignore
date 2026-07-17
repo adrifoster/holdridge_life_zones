@@ -1,7 +1,7 @@
 data/
 old_data/
+package_data/
 plots/
-results/
 .DS_Store
 __pycache__/
 .ipynb_checkpoints/

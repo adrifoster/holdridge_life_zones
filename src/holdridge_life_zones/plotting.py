@@ -449,11 +449,11 @@ def plot_biome_chronogram(da, site_id, color_dict, label_dict):
 
     da = da.assign_coords(ensemble=np.arange(1, len(da.ensemble) + 1))
 
-    mesh = da.plot(
+    da.plot(
         x="year", y="ensemble", ax=ax, cmap=cmap, norm=norm, add_colorbar=False
     )
 
-    ax.set_title(site_id, fontsize=14, pad=15)
+    ax.set_title(site_id, fontsize=14, loc="left", fontweight="bold")
     ax.set_xlabel(None)
     ax.set_ylabel("Ensemble Member", fontsize=14)
     ax.set_xlim(1950, 2095)
@@ -473,7 +473,7 @@ def plot_biome_chronogram(da, site_id, color_dict, label_dict):
     plt.tight_layout()
 
 
-def plot_prob_exceedance(ds, years):
+def plot_prob_exceedance(ds, years, df):
 
     fig, axes = plt.subplots(
         2,
@@ -488,7 +488,7 @@ def plot_prob_exceedance(ds, years):
 
         pcm = map_function(
             axes[i],
-            ds.tempC.sel(year=year),
+            ds.prob.sel(year=year),
             f"{num_to_alpha[i+1]}) {years[i]}",
             cmap="viridis",
             vmin=0.0,
@@ -515,11 +515,12 @@ def plot_prob_exceedance(ds, years):
         fontweight="bold",
     )
     axes[3].remove()
+    ax = fig.add_subplot(2, 2, 4)
+    plot_temp_exceedance_over_time(df, ax, "d)")
+    
 
+def plot_temp_exceedance_over_time(df, ax, panel_label):
 
-def plot_temp_exceedance_over_time(df):
-
-    fig, ax = plt.subplots(figsize=(10, 5))
     ax.fill_between(
         df["year"],
         df["q05"] * 100,
@@ -528,11 +529,11 @@ def plot_temp_exceedance_over_time(df):
         facecolor=(0, 0, 0, 0.2),
         edgecolor="none",
     )
-    ax.plot(df["year"], df["mean"]*100, label="Ensemble Mean", color="k")
-    
+    ax.plot(df["year"], df["mean"] * 100, label="Ensemble Mean", color="k")
+
     ax.set_xlabel("Year", fontsize=11)
     ax.set_ylabel("Land Area Exceeding 30ºC (%)", fontsize=11)
-    
+
     ax.set_xlim(1850, 2100)
     ax.xaxis.set_minor_locator(plt.MultipleLocator(5))
     ax.yaxis.set_minor_locator(plt.MultipleLocator(2.5))
@@ -542,7 +543,7 @@ def plot_temp_exceedance_over_time(df):
     ax.spines["right"].set_visible(False)
     ax.grid(alpha=0.3, linestyle="--", linewidth=0.5)
     ax.legend(frameon=False, fontsize=10, loc="upper left")
-    fig.tight_layout()
+    ax.set_title(panel_label, loc="left", fontweight="bold")
 
 
 def plot_PET_difference(pet_diff, years):
@@ -680,8 +681,9 @@ def plot_biome_on_ax(
     mesh = da.plot(
         x="year", y="ensemble", ax=ax, cmap=cmap, norm=norm, add_colorbar=False
     )
-
-    ax.set_title(site_id, fontsize=8, weight="bold")
+    
+    ax.set_title("") 
+    ax.set_title(site_id, fontsize=10, weight="bold", loc="left")
 
     # Clean up labels to avoid clutter in a panel
     ax.set_xlabel("Year")
@@ -1100,39 +1102,107 @@ def scenario_land_prop_graph(prop_ssp, zones, exclude_zones):
     )
 
 
-def plot_boundary_migration(displacement_means):
-    REF = "0.45"
-    fig, ax = plt.subplots(figsize=(8, 5))
+def draw_boundary_migration(
+    ax,
+    migration_df,
+    plot_type="normal",
+    smoothed_members=None,
+    standard_members=None,
+):
 
-    # plot data
-    ax.plot(
-        displacement_means["year"],
-        displacement_means["mean"],
-        c="k",
-        label="ensemble mean",
-        lw=2,
-    )
-    ax.fill_between(
-        displacement_means["year"],
-        displacement_means["p05"],
-        displacement_means["p95"],
-        alpha=0.05,
-        color="k",
-        label="5th-95th percentile",
-    )
-    ax.fill_between(
-        displacement_means["year"],
-        displacement_means["p25"],
-        displacement_means["p75"],
-        alpha=0.3,
-        color="k",
-        label="25th-75th percentile",
-    )
+    GRAY = "0.45"
+    COMPARE_COLS = ["#1b7837", "#762a83"]
+    LABELS = ["smoothed ", "standard "]
+
+    if plot_type == "normal":
+        displacement_means = (
+            migration_df.groupby(["year"])["speed"]
+            .agg(
+                mean="mean",
+                std="std",
+                p05=lambda x: x.quantile(0.05),
+                p95=lambda x: x.quantile(0.95),
+                p25=lambda x: x.quantile(0.25),
+                p75=lambda x: x.quantile(0.75),
+            )
+            .reset_index()
+        )
+        plot_df = [displacement_means]
+    elif plot_type == "spaghetti":
+        plot_df = migration_df
+    elif plot_type == "bb_compare":
+        if (smoothed_members is None) | (standard_members is None):
+            raise ValueError("Need to input smoothed_members and standard_members")
+        df_smoothed = migration_df[migration_df.ensemble.isin(smoothed_members)]
+        displacement_means_smoothed = (
+            df_smoothed.groupby(["year"])["speed"]
+            .agg(
+                mean="mean",
+                std="std",
+                p05=lambda x: x.quantile(0.05),
+                p95=lambda x: x.quantile(0.95),
+                p25=lambda x: x.quantile(0.25),
+                p75=lambda x: x.quantile(0.75),
+            )
+            .reset_index()
+        )
+        df_standard = migration_df[migration_df.ensemble.isin(standard_members)]
+        displacement_means_standard = (
+            df_standard.groupby(["year"])["speed"]
+            .agg(
+                mean="mean",
+                std="std",
+                p05=lambda x: x.quantile(0.05),
+                p95=lambda x: x.quantile(0.95),
+                p25=lambda x: x.quantile(0.25),
+                p75=lambda x: x.quantile(0.75),
+            )
+            .reset_index()
+        )
+        plot_df = [displacement_means_smoothed, displacement_means_standard]
+
+    if plot_type == "spaghetti":
+        members = plot_df["ensemble"].unique()
+        for i, m in enumerate(members):
+            sub = plot_df[plot_df["ensemble"] == m].sort_values("year")
+            ax.plot(
+                sub["year"],
+                sub["speed"],
+                lw=1.2,
+                alpha=0.8,
+                color="k",
+                label="ensemble members" if i == 0 else None,
+            )
+    else:
+        for i, df in enumerate(plot_df):
+            ax.plot(
+                df["year"],
+                df["mean"],
+                c="k" if len(plot_df) == 1 else COMPARE_COLS[i],
+                label=f"{LABELS[i] if len(plot_df) > 1 else ''}ensemble mean",
+                lw=2,
+            )
+            ax.fill_between(
+                df["year"],
+                df["p05"],
+                df["p95"],
+                alpha=0.05,
+                color="k" if len(plot_df) == 1 else COMPARE_COLS[i],
+                label=f"{LABELS[i] if len(plot_df) > 1 else ''}5th-95th percentile",
+            )
+            ax.fill_between(
+                df["year"],
+                df["p25"],
+                df["p75"],
+                alpha=0.3,
+                color="k" if len(plot_df) == 1 else COMPARE_COLS[i],
+                label=f"{LABELS[i] if len(plot_df) > 1 else ''}25th-75th percentile",
+            )
 
     # horizontal lines
-    ax.axhline(y=1, color=REF, lw=1, ls="dashed")
-    ax.axhline(y=4, color=REF, lw=1, ls="dashed")
-    ax.axhline(y=10, color=REF, lw=1.4, ls="dashed")
+    ax.axhline(y=1, color=GRAY, lw=1, ls="dashed")
+    ax.axhline(y=4, color=GRAY, lw=1, ls="dashed")
+    ax.axhline(y=10, color=GRAY, lw=1.4, ls="dashed")
     ax.text(2055, 1.5, "Slow species (1 km decade$^{-1}$)", fontsize=9)
     ax.text(
         1952, 5, "c. 2022 white spruce migration \n (4 km decade$^{-1}$)", fontsize=9
@@ -1158,72 +1228,62 @@ def plot_boundary_migration(displacement_means):
     # legend
     ax.legend(frameon=False, fontsize=10, loc="upper left")
 
-    plt.tight_layout()
 
-
-def plot_boundary_migration_spaghetti(migration_df, show_mean=False):
-    REF = "0.45"
+def plot_boundary_migration(migration_df, plot_type="normal",
+                            smoothed_members=None, standard_members=None):
     fig, ax = plt.subplots(figsize=(8, 5))
-
-    # one line per ensemble member
-    members = migration_df["ensemble"].unique()
-    for i, m in enumerate(members):
-        sub = migration_df[migration_df["ensemble"] == m].sort_values("year")
-        ax.plot(
-            sub["year"],
-            sub["speed"],
-            lw=1.2,
-            alpha=0.8,
-            color="k",
-            label="ensemble members" if i == 0 else None,
-        )
-
-    # ensemble mean on top, only if there are enough members to warrant it
-    if show_mean:
-        mean = migration_df.groupby("year")["speed"].mean()
-        ax.plot(
-            mean.index,
-            mean.values,
-            c="k",
-            lw=2.5,
-            label=f"ensemble mean (n={len(members)})",
-        )
-
-    # horizontal reference lines
-    ax.axhline(y=1, color=REF, lw=1, ls="dashed")
-    ax.axhline(y=4, color=REF, lw=1, ls="dashed")
-    ax.axhline(y=10, color=REF, lw=1.4, ls="dashed")
-    ax.text(2055, 1.5, "Slow species (1 km decade$^{-1}$)", fontsize=9)
-    ax.text(
-        1952, 4.4, "c. 2022 white spruce migration \n (4 km decade$^{-1}$)", fontsize=9
-    )
-    ax.text(1955, 10.5, "Fast species (10 km decade$^{-1}$)", fontsize=9)
-
-    ax.set_xlim(1950, 2095)
-    ax.set_ylim(0, 30)
-
-    ax.set_ylabel("Climate boundary\n migration speed (km decade$^{-1}$)", fontsize=11)
-    ax.set_xlabel("Year", fontsize=11)
-
-    ax.xaxis.set_minor_locator(plt.MultipleLocator(5))
-    ax.yaxis.set_minor_locator(plt.MultipleLocator(2.5))
-    ax.set_xticks([1960, 1980, 2000, 2020, 2040, 2060, 2080, 2095])
-    ax.tick_params(axis="both", which="major", labelsize=10, direction="out")
-    ax.tick_params(axis="both", which="minor", direction="out")
-    ax.spines["top"].set_visible(False)
-    ax.spines["right"].set_visible(False)
-    ax.grid(alpha=0.3, linestyle="--", linewidth=0.5)
-
-    ax.legend(frameon=False, fontsize=10, loc="upper left")
+    draw_boundary_migration(ax, migration_df, plot_type,
+                            smoothed_members, standard_members)
     plt.tight_layout()
 
+def plot_migration_over_sites(
+    migration_df,
+    da_list,
+    name_list,
+    col_dict,
+    label_dict,
+    plot_type="normal",
+    smoothed_members=None,
+    standard_members=None,
+    figsize=(10, 9),
+):
+    fig = plt.figure(figsize=figsize)
+    gs = fig.add_gridspec(2, 2, height_ratios=[5, 4], hspace=0.28, wspace=0.08)
+
+    ax_top = fig.add_subplot(gs[0, :])              # spans both columns
+    ax_bl = fig.add_subplot(gs[1, 0])
+    ax_br = fig.add_subplot(gs[1, 1], sharex=ax_bl, sharey=ax_bl)
+
+    draw_boundary_migration(
+        ax_top, migration_df, plot_type, smoothed_members, standard_members
+    )
+
+    bottom_axes = [ax_bl, ax_br]
+    all_handles = {}
+    for i, da in enumerate(da_list):
+        handles = plot_biome_on_ax(
+            bottom_axes[i], da, name_list[i], col_dict, label_dict,
+            is_left_col=(i == 0), is_bottom_row=True,
+        )
+        for h in handles:
+            all_handles[h.get_label()] = h
+
+    fig.legend(
+        handles=all_handles.values(),
+        loc="center left",
+        bbox_to_anchor=(0.88, 0.28),   # right of the bottom row
+        frameon=False,
+        title="Life Zone",
+    )
+    ax_top.set_title("a) ", loc="left", fontweight="bold")
+    fig.subplots_adjust(right=0.85)
 
 def plot_one_zone(ds, y1, y2, index, zone_name):
 
     ysub1 = ds.sel(year=y1)
     ysub2 = ds.sel(year=y2)
-    da1 = xr.where(ysub1.collapsed_int == index, 1, 0)
-    da2 = xr.where(ysub2.collapsed_int == index, 1, 0)
+    da1 = xr.where(ysub1.holdridge_agg_zone == index, 1, 0)
+    da2 = xr.where(ysub2.holdridge_agg_zone == index, 1, 0)
 
     legend_elements = [
         Patch(color="#1B9E77", label="expansion"),
@@ -1284,10 +1344,11 @@ def plot_trend(
     vmax=None,
     masks=None,
     hatch_color="gray",
+    extend_type="max",
 ):
     plt.rcParams["hatch.color"] = hatch_color
     plt.rcParams["hatch.linewidth"] = 1
-    
+
     if isinstance(das, xr.DataArray):
         das = [das]
         labels = [labels]
@@ -1308,11 +1369,11 @@ def plot_trend(
     axes = [axes] if nrows == 1 else axes.flatten()
     if masks is None:
         masks = [None] * nrows
-        
+
     for i, ax in enumerate(axes):
         pcm = map_function(ax, das[i], None, cmap=cmaps[i], vmin=vmin, vmax=vmax)
         cbar = fig.colorbar(
-            pcm, ax=ax, shrink=0.5, orientation="horizontal", extend="max"
+            pcm, ax=ax, shrink=0.5, orientation="horizontal", extend=extend_type
         )
         lab = f"{labels[i]} Change ({units[i]})"
         cbar.set_label(lab, size=12, fontweight="bold")
@@ -1320,7 +1381,7 @@ def plot_trend(
         ax.set_extent([-180, 180, -60, 89], crs=ccrs.PlateCarree())
         if panel_labels is not None:
             ax.set_title(panel_labels[i], loc="left", fontweight="bold")
-    
+
         if masks[i] is not None:
             ax.contourf(
                 masks[i].lon,
@@ -1333,12 +1394,21 @@ def plot_trend(
                 transform=ccrs.PlateCarree(),
             )
 
+
 def plot_prop_land_area_prob(df):
 
     fig, ax = plt.subplots(figsize=(7, 5))
 
-    ax.plot(df["year"], df["mid_prob"], c="#70A0CD", lw=2, label="Moderate (0.2–0.6) probability")
-    ax.plot(df["year"], df["high_prob"], c="#C47900", lw=2, label="High (>0.8) probability")
+    ax.plot(
+        df["year"],
+        df["mid_prob"],
+        c="#70A0CD",
+        lw=2,
+        label="Moderate (0.2–0.6) probability",
+    )
+    ax.plot(
+        df["year"], df["high_prob"], c="#C47900", lw=2, label="High (>0.8) probability"
+    )
 
     ax.set_xlim(2000, 2095)
     ax.set_ylim(0, 40)
@@ -1374,11 +1444,6 @@ def create_legend(ax, zones, cols, ncols, present=None):
     ax.set_xlim(0, 1)
     ax.set_ylim(0, 1)
     ax.axis("off")
-
-    # swatch_size = 0.22   # square swatch size in inches
-    # row_h = 0.23         # vertical spacing between rows
-    # col_w = 2.5          # width per column in inches
-    # left_pad = 0.1       # left margin
 
     y_top = 0.92
     swatch = 0.05
@@ -1517,7 +1582,7 @@ def plot_avoidables_3way(classification_da, title, ax, cmap):
 
 def plot_avoidance_bars(df, ax):
 
-    df = df[df.zone != "boreal desert"]
+    df = df[df.zone != "boreal desert"].copy()
     df["zone"] = df["zone"].replace({"polar desert": "arctic & alpine \ndesert"})
 
     colors = ["#277AC8", "#f39c12", "#951B1E"]
@@ -1603,10 +1668,10 @@ def plot_dominant_driver(dominant, margin=None):
         )
 
 
-def plot_sig_fraction(years, results, alpha=0.05):
+def plot_sig_fraction(df, alpha=0.05):
     fig, ax = plt.subplots(figsize=(8, 4))
 
-    ax.plot(years, results, c="k", lw=2, label=f"significant difference (p < {alpha})")
+    ax.plot(df['year'], df['sig_frac'], c="k", lw=2, label=f"significant difference (p < {alpha})")
     ax.axhline(100 * alpha, color="#951b1e", lw=1, ls="--")
     ax.text(
         1962,
@@ -1616,8 +1681,8 @@ def plot_sig_fraction(years, results, alpha=0.05):
         color="#951b1e",
     )
 
-    ax.set_xlim(years[0], years[-1])
-    ax.set_ylim(0, max(12, 1.2 * np.max(results)))
+    ax.set_xlim(df.year.min(), df.year.max())
+    ax.set_ylim(0, max(12, 1.2 * df.sig_frac.max()))
     ax.set_xlabel("Year", fontsize=11)
     ax.set_ylabel(
         "Land area with significant\ndifference between subsets (%)", fontsize=11
@@ -1630,30 +1695,23 @@ def plot_sig_fraction(years, results, alpha=0.05):
     fig.tight_layout()
 
 
-def plot_split_diff(obs_stat, null_stats):
-
-    years = obs_stat.year.values
-    obs = obs_stat.values
-
-    p5, p50, p95 = np.percentile(null_stats, [5, 50, 95], axis=0)
-    p_max = null_stats.max(axis=0)
+def plot_split_diff(df):
 
     fig, ax = plt.subplots(figsize=(8, 4.5))
-
     ax.fill_between(
-        years,
-        p5,
-        p95,
+        df['year'],
+        df['p5'],
+        df['p95'],
         color="k",
         alpha=0.15,
         label="random splits (5th-95th percentile)",
     )
     ax.plot(
-        years, p50, color="k", lw=1, ls="--", alpha=0.6, label="random splits (median)"
+        df['year'], df['p50'], color="k", lw=1, ls="--", alpha=0.6, label="random splits (median)"
     )
-    ax.plot(years, obs, color="#951b1e", lw=2.5, label="actual difference (observed)")
+    ax.plot(df['year'], df['obs'], color="#951b1e", lw=2.5, label="actual difference (observed)")
 
-    ax.set_xlim(years[0], years[-1])
+    ax.set_xlim(df.year.min(), df.year.max())
     ax.set_ylim(0, None)
     ax.set_xlabel("Year", fontsize=11)
     ax.set_ylabel(
@@ -1666,73 +1724,3 @@ def plot_split_diff(obs_stat, null_stats):
     ax.legend(frameon=False, fontsize=9, loc="upper left")
     fig.tight_layout()
 
-
-def plot_boundary_migration_compare(df_smoothed, df_standard):
-
-    REF = "0.45"  # medium grey
-    SMOOTHED = "#1b7837"  # green
-    STANDARD = "#762a83"  # purple
-    fig, ax = plt.subplots(figsize=(8, 5))
-
-    # plot data
-    ax.plot(
-        df_smoothed["year"],
-        df_smoothed["mean"],
-        label="smoothed (mean)",
-        lw=2,
-        c=SMOOTHED,
-    )
-    ax.fill_between(
-        df_smoothed["year"],
-        df_smoothed["p05"],
-        df_smoothed["p95"],
-        alpha=0.15,
-        color=SMOOTHED,
-        label="smoothed (5th-95th percentile)",
-    )
-    ax.plot(
-        df_standard["year"],
-        df_standard["mean"],
-        label="standard (mean)",
-        lw=2,
-        c=STANDARD,
-    )
-    ax.fill_between(
-        df_standard["year"],
-        df_standard["p05"],
-        df_standard["p95"],
-        alpha=0.15,
-        color=STANDARD,
-        label="standard (5th-95th percentile)",
-    )
-
-    # horizontal lines
-    ax.axhline(y=1, color=REF, lw=1, ls="dashed")
-    ax.axhline(y=4, color=REF, lw=1, ls="dashed")
-    ax.axhline(y=10, color=REF, lw=1.4, ls="dashed")
-    ax.text(2055, 1.5, "Slow species (1 km decade$^{-1}$)", fontsize=9)
-    ax.text(
-        1952, 5, "c. 2022 white spruce migration \n (4 km decade$^{-1}$)", fontsize=9
-    )
-    ax.text(1955, 10.5, "Fast species (10 km decade$^{-1}$)", fontsize=9)
-    ax.set_xlim(1950, 2095)
-    ax.set_ylim(0, 30)
-
-    # labels
-    ax.set_ylabel("Climate boundary\n migration speed (km decade$^{-1}$)", fontsize=11)
-    ax.set_xlabel("Year", fontsize=11)
-
-    # plot stuff
-    ax.xaxis.set_minor_locator(plt.MultipleLocator(5))
-    ax.yaxis.set_minor_locator(plt.MultipleLocator(2.5))
-    ax.set_xticks([1960, 1980, 2000, 2020, 2040, 2060, 2080, 2095])
-    ax.tick_params(axis="both", which="major", labelsize=10, direction="out")
-    ax.tick_params(axis="both", which="minor", direction="out")
-    ax.spines["top"].set_visible(False)
-    ax.spines["right"].set_visible(False)
-    ax.grid(alpha=0.3, linestyle="--", linewidth=0.5)
-
-    # legend
-    ax.legend(frameon=False, fontsize=10, loc="upper left")
-
-    plt.tight_layout()

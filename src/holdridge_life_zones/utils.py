@@ -39,13 +39,13 @@ def load_zone_style(data_dir: str | Path) -> dict:
 
     """
     df = pd.read_csv(os.path.join(data_dir, "holdridge_zones.csv"))
-    collapsed = (
-        df[["collapsed_zone", "collapsed_zone_index", "collapsed_color"]]
+    aggregated = (
+        df[["aggregated_zone", "aggregated_zone_index", "aggregated_color"]]
         .drop_duplicates()
-        .sort_values("collapsed_zone_index")
+        .sort_values("aggregated_zone_index")
     )
-    zones = collapsed["collapsed_zone"].to_numpy()
-    colors = collapsed["collapsed_color"].to_numpy()
+    zones = aggregated["aggregated_zone"].to_numpy()
+    colors = aggregated["aggregated_color"].to_numpy()
     idx = np.arange(len(colors))
     return {
         "zones": zones,

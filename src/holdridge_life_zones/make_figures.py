@@ -10,9 +10,9 @@ import holdridge_life_zones.plotting as plotting
 import holdridge_life_zones.analysis as analysis
 from holdridge_life_zones.utils import load_zone_style
 
-DATA = Path(__file__).resolve().parents[2] / "data"
-OUT = Path(__file__).resolve().parents[2] / "results"
-OUT.mkdir(exist_ok=True)
+DATA_DIR = Path(__file__).resolve().parents[2] / "package_data"
+PLOT_DIR = Path(__file__).resolve().parents[2] / "plots"
+PLOT_DIR.mkdir(exist_ok=True)
 
 
 def plot_figure1(data_dir, out_dir, style):
@@ -101,8 +101,8 @@ def plot_suppfigure6(data_dir, out_dir):
     hlz_ens_370 = xr.open_dataset(data_dir / 'hlz_ds_agg_370.nc')
     clim_trends = xr.open_dataset(data_dir / "clim_trends_bundle_370.nc")
     
-    y2000 = hlz_ens_370.collapsed_int.sel(year=2000)
-    y2095 = hlz_ens_370.collapsed_int.sel(year=2095)
+    y2000 = hlz_ens_370.holdridge_agg_zone.sel(year=2000)
+    y2095 = hlz_ens_370.holdridge_agg_zone.sel(year=2095)
     stable = (y2000 == y2095).mean(dim='ensemble')
     stable_mask = stable > 0.75
     
@@ -139,9 +139,11 @@ def plot_suppfigure8(data_dir, out_dir):
 
 
 def main():
-    #style = load_zone_style(DATA)
-    #plot_figure1(DATA, OUT, style)
-    print("done")
+    print(f"Writing figures to {PLOT_DIR}...")
+    style = load_zone_style(DATA_DIR)
+    plot_figure1(DATA_DIR, PLOT_DIR, style)
+    print("Done.")
+
 
 
 if __name__ == "__main__":

@@ -2,6 +2,8 @@
 
 import xarray as xr
 
+ANTARCTICA_LAT = -60.0
+
 def get_perc_land_change(da, land_area, landfrac, y1, y2):
 
     da1 = da.sel(year=y1)
@@ -152,3 +154,18 @@ def print_change_props(df, zone_name):
 def slope_to_pct(trend):
     """Convert a log2-space linear trend to percent change: (2^slope - 1)·100."""
     return (2**trend - 1) * 100
+
+def get_total_avoidable(da_high, da_low, y1, y2, area, landfrac):
+    da_high_y1 = da_high.sel(year=y1)
+    da_high_y2 = da_high.sel(year=y2)
+    shifted_high = da_high_y1 != da_high_y2
+
+    da_low_y1 = da_low.sel(year=y1)
+    da_low_y2 = da_low.sel(year=y2)
+    shifted_low = da_low_y1 != da_low_y2
+
+    avoidable = shifted_high & ~shifted_low & (landfrac > 0.0) & (landfrac.lat > ANTARCTICA_LAT)
+
+    area_high = (shifted_high * area).sum(dim=["lat", "lon"]).values
+    area_avoided = (avoidable * area).sum(dim=["lat", "lon"]).values
+    return area_avoided / area_high * 100

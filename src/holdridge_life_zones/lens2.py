@@ -1,14 +1,33 @@
 """Methods for reading and processing CESM2 LENS data"""
 
 import os
+from pathlib import Path
 import glob
 import functools
 import xarray as xr
+import pandas as pd
 import numpy as np
 import xesmf as xe
 from .config import get_tape, get_top_dir, get_hist_member
 
 _YEAR_SSP_FIRST = 2015
+
+def get_ensemble_df(ensembles=None):
+    
+    tsa_dir = Path(f"{get_top_dir('BSSP370')}/lnd/proc/tseries/month_1/TSA")
+    files = sorted([file for file in tsa_dir.iterdir() if file.is_file()])
+
+    type = [str(file).split('.')[2].replace('BHIST', '').replace('BSSP370', '') for file in files]
+    ensemble = [str(file).split('.')[4] + '.' + str(file).split('.')[5] for file in files]
+    df = pd.DataFrame({
+        'ensemble': ensemble,
+        'type': type,
+    }).drop_duplicates().reset_index()
+        
+    if ensembles is not None:
+        df = df[df.ensemble.isin(ensembles)].copy()
+    
+    return df
 
 def get_all_lens2_ensembles(ssp: str = "BSSP370") -> list[str]:
     """Returns list of all ensemble strings for requested SSP scenario

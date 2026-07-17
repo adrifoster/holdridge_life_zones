@@ -1,10 +1,25 @@
 """Helper functions for calculating Holdridge life zones"""
 
+from pathlib import PureWindowsPath
 import xarray as xr
 import numpy as np
 import pandas as pd
 from holdridge_life_zones import utils
 from holdridge_life_zones import climate
+
+def create_hlz_files(out_dir: Path, file_tag: str, holdridge_centroid_df: pd.DataFrame,
+                     holdridge_dat: pd.DataFrame, holdridge_zones: list[str]):
+    
+    lens_clim_file = out_dir / f'climate_data_{file_tag}_rolling.nc'
+    lens_clim = xr.open_dataset(lens_clim_file)
+
+    # fully classified ensemble (original expanded zones)
+    hlz_ds = classify_ensemble(lens_clim, holdridge_centroid_df, holdridge_zones)
+    hlz_ds.to_netcdf(out_dir / f'hlz_ds_{file_tag}.nc')
+
+    # aggregate zones
+    hlz_agg = aggregate_zones(hlz_ds, holdridge_dat)
+    hlz_agg.to_netcdf(out_dir / f'hlz_ds_agg_{file_tag}.nc')
 
 
 def get_squared_diff(da1: np.array, da2: np.array, lognorm: bool = True) -> np.array:
@@ -141,15 +156,19 @@ def classify_holdridge_zones(
         hzones[is_hypertropical] = lat_regions_hyper
 
     holdridge_zones_da = xr.DataArray(
-        hzones.to_numpy().reshape(ds["biotemperature"].shape),
+        hzones.reshape(ds["biotemperature"].shape),
         coords=ds["biotemperature"].coords,
         dims=ds["biotemperature"].dims,
         name="holdridge_zone",
     )
+    
+    # in centroids this is 'polar desert'
+    hlz_zones = ['polar desert' if zone == 'arctic & alpine desert' else zone for zone in holdridge_zones]
+    
     # turn into integer array because the strings are annoying to deal with
-    holdridge_zones_int = utils.map_to_int(holdridge_zones_da, holdridge_zones)
+    holdridge_zones_int = utils.map_to_int(holdridge_zones_da, hlz_zones)
 
-    return holdridge_zones_int.to_dataset(name="holdridge_int")
+    return holdridge_zones_int.to_dataset(name="holdridge_zone")
 
 
 def classify_ensemble(
@@ -222,8 +241,8 @@ def get_hlz_classification(
     hlz_ds = hlz_ds.assign_coords(variable=("year", years))
     hlz_ds = hlz_ds.where(clim_dat.landfrac > 0.0)
 
-    if np.any(hlz_ds.holdridge_int.values == -1):
-        raise ValueError("Error: -1 found in data array!")
+    if np.any(hlz_ds.holdridge_zone.values == -1):
+       raise ValueError("Error: -1 found in data array!")
 
     return hlz_ds.drop_vars(["variable", "time"])
 
@@ -243,7 +262,7 @@ def aggregate_zones(hlz_ds: xr.Dataset, holdridge_dat: pd.DataFrame) -> xr.Datas
     for year in years:
         collapsed_zones = get_aggregated_zones(
             hlz_ds.sel(year=year).load(), holdridge_dat
-        ).to_dataset(name="collapsed_int")
+        ).to_dataset(name="holdridge_agg_zone")
         collapsed_das.append(collapsed_zones)
     collapsed_ds = xr.concat(collapsed_das, dim="year")
 
@@ -264,12 +283,12 @@ def get_aggregated_zones(
     """
 
     zone_map = dict(
-        zip(holdridge_dat["h_index"], holdridge_dat["collapsed_zone_index"])
+        zip(holdridge_dat["holdridge_zone_index"], holdridge_dat["aggregated_zone_index"])
     )
 
     collapsed_zones_da = xr.apply_ufunc(
         lambda x: zone_map.get(x, -1),
-        hlz_ds.holdridge_int,
+        hlz_ds.holdridge_zone,
         vectorize=True,
         output_dtypes=[int],
     )
