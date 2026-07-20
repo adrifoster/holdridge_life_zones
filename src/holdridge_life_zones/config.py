@@ -1,6 +1,7 @@
 """Helper functions for getting CESM2 LENS directory information from yaml files"""
 
 from pathlib import Path
+
 import yaml
 
 _ASSETS = Path(__file__).parents[2] / "assets"

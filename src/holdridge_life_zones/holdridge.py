@@ -1,9 +1,9 @@
 """Helper functions for calculating Holdridge life zones"""
 
-from pathlib import PureWindowsPath
 import xarray as xr
 import numpy as np
 import pandas as pd
+
 from holdridge_life_zones import utils
 from holdridge_life_zones import climate
 

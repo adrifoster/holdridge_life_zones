@@ -4,10 +4,11 @@ import os
 from pathlib import Path
 import glob
 import functools
+
 import xarray as xr
 import pandas as pd
 import numpy as np
-import xesmf as xe
+
 from .config import get_tape, get_top_dir, get_hist_member
 
 _YEAR_SSP_FIRST = 2015
@@ -365,39 +366,3 @@ def get_lens2_data(
 
     return out_ds.sortby("time").sel(time=slice(str(first_year), str(last_year)))
 
-
-def get_target_grid(ds: xr.Dataset, var: str) -> xr.Dataset:
-    """Creates a target grid from an input dataset for regridding
-
-    Args:
-        ds (xr.Dataset): input dataset
-        var (str): variable to use
-
-    Returns:
-        xr.Dataset: output dataset with different land area metrics
-    """
-    target_grid = ds[var].isel(time=0).isel(ensemble=0)
-    target_grid["area"] = ds["area"].fillna(0)
-    target_grid["landmask"] = ds["landmask"].fillna(0)
-    target_grid["landfrac"] = ds["landfrac"].fillna(0)
-    target_grid["land_area"] = target_grid.area * target_grid.landfrac
-    return target_grid
-
-
-def regrid_elevation(elev: xr.DataArray, target_ds: xr.Dataset, var: str) -> xr.Dataset:
-    """Regrids an input elevation based on a target input dataset
-
-    Args:
-        elev (xr.DataArray): elevation dataset
-        target_ds (xr.Dataset): dataset to regrid to
-        var (str): variable to base the regridding off of
-
-    Returns:
-        xr.Dataset: regridded elevation
-    """
-    target_grid = get_target_grid(target_ds, var)
-    regridder = xe.Regridder(elev, target_grid, "conservative")
-    elev_regrid = regridder(elev)
-    elev_regrid["htopo"] = elev_regrid.landmask * elev_regrid.htopo
-
-    return elev_regrid

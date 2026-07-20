@@ -1,20 +1,20 @@
 """Plotting functions"""
+import string
+import math
 
 import xarray as xr
 import pandas as pd
 import numpy as np
-import string
-import math
 import seaborn as sns
 import matplotlib
 import matplotlib.colors as mplcolors
 import matplotlib.pyplot as plt
-import cartopy.crs as ccrs
-import cartopy.feature as cfeature
 import matplotlib.patches as mpatches
 from matplotlib.patches import Patch
 from matplotlib.ticker import FixedLocator
 from matplotlib.colors import ListedColormap, BoundaryNorm
+import cartopy.crs as ccrs
+import cartopy.feature as cfeature
 
 LABEL_FIX = {"arctic & alpine desert": "arctic &\nalpine desert"}
 
@@ -1390,7 +1390,6 @@ def plot_trend(
                 levels=[0.5, 1.5],
                 hatches=["////"],
                 colors="none",
-                alpha=0.0,
                 transform=ccrs.PlateCarree(),
             )
 

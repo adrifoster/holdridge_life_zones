@@ -126,10 +126,14 @@ def plot_extended_data_figure5(data_dir, out_dir):
 
 
 def plot_figure3(data_dir, out_dir):
-    subprocess.run(
-        ["Rscript", str(Path(__file__).parent / "figure3_sankey.R"), str(data_dir), str(out_dir)],
-        check=True
-    )
+    try:
+        subprocess.run(
+            ["Rscript", str(Path(__file__).parent / "figure3_sankey.R"), str(data_dir), str(out_dir)],
+            check=True
+        )
+    except FileNotFoundError:
+        print("WARNING: Rscript not found; skipping Figure 3 (Sankey). "
+              "Install R or run figure3_sankey.R manually.")
 
 
 def plot_figure4(data_dir, out_dir):

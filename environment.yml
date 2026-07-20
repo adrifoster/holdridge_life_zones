@@ -1,25 +1,26 @@
-name: hlz_env
+name: holdridge_env
 channels:
   - conda-forge
-  - defaults
 dependencies:
   - python=3.14
-  - cftime
-  - seaborn
-  - nc-time-axis
+  - xarray
   - dask
   - numpy
-  - xarray
   - pandas
+  - scipy
   - matplotlib
+  - seaborn
+  - cartopy
   - netcdf4
   - h5netcdf
-  - dask-jobqueue
+  - pyyaml
   - ipykernel
-  - scipy
-  - yaml
-  - cartopy
-  - xesmf
+  # R (Figure 3 sankey)
+  - r-base
+  - r-dplyr
+  - r-ggplot2
+  - r-forcats
+  - r-remotes
   - pip
   - pip:
-    - haversine
+      - -e .
