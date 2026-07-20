@@ -257,7 +257,7 @@ def plot_land_area_change(
     sns.barplot(
         data=net_means,
         x="zone_name",
-        y="mean",
+        y="area_mean",
         order=ordered_zones,
         hue_order=[2000, 2050, 2095],
         palette=_YEAR_PALETTE,
@@ -267,11 +267,11 @@ def plot_land_area_change(
     for bar in ax1.patches:
         x = bar.get_x() + bar.get_width() / 2
         y = bar.get_height()
-        match = net_means[np.isclose(net_means["mean"], y, atol=1e-5)]
+        match = net_means[np.isclose(net_means["area_mean"], y, atol=1e-5)]
         if not match.empty:
             row = match.iloc[0]
-            lower = np.maximum(0, row["mean"] - row["p05"])
-            upper = np.maximum(0, row["p95"] - row["mean"])
+            lower = np.maximum(0, row["area_mean"] - row["area_p05"])
+            upper = np.maximum(0, row["area_p95"] - row["area_mean"])
             ax1.errorbar(
                 x=x,
                 y=y,
@@ -523,13 +523,13 @@ def plot_temp_exceedance_over_time(df, ax, panel_label):
 
     ax.fill_between(
         df["year"],
-        df["q05"] * 100,
-        df["q95"] * 100,
+        df["prop_q05"] * 100,
+        df["prop_q95"] * 100,
         label="5th-95th percentile",
         facecolor=(0, 0, 0, 0.2),
         edgecolor="none",
     )
-    ax.plot(df["year"], df["mean"] * 100, label="Ensemble Mean", color="k")
+    ax.plot(df["year"], df["prop_mean"] * 100, label="Ensemble Mean", color="k")
 
     ax.set_xlabel("Year", fontsize=11)
     ax.set_ylabel("Land Area Exceeding 30ºC (%)", fontsize=11)
@@ -1589,22 +1589,22 @@ def plot_avoidance_bars(df, ax):
 
     x = np.arange(len(df))
     width = 0.7
-    ax.bar(x, df["perc_comitted"], width, label="SSP1-2.6", color=colors[0])
+    ax.bar(x, df["perc_committed"], width, label="SSP1-2.6", color=colors[0])
     ax.bar(
         x,
-        df["perc_ssp23"],
+        df["perc_ssp2_3_only"],
         width,
         label="SSP2-4.5",
         color=colors[1],
-        bottom=df["perc_comitted"],
+        bottom=df["perc_committed"],
     )
     ax.bar(
         x,
-        df["perc_ssp3"],
+        df["perc_ssp3_only"],
         width,
         label="SSP3-7.0",
         color=colors[2],
-        bottom=(df["perc_comitted"] + df["perc_ssp23"]),
+        bottom=(df["perc_committed"] + df["perc_ssp2_3_only"]),
     )
 
     ax.set_xticks(x)

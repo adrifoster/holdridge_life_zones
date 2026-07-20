@@ -398,10 +398,10 @@ def get_land_area_df(
     land_area_means = (
         land_area_df.groupby(["zone_name", "period"])["zone_area_km6"]
         .agg(
-            mean="mean",
-            std="std",
-            p05=lambda x: x.quantile(0.05),
-            p95=lambda x: x.quantile(0.95),
+            area_mean="mean",
+            area_std="std",
+            area_p05=lambda x: x.quantile(0.05),
+            area_p95=lambda x: x.quantile(0.95),
         )
         .reset_index()
     )
@@ -1532,15 +1532,15 @@ def get_percent_avoided_3way(da_ssp1, da_ssp2, da_ssp3, zone, y1, y2, area):
 
     data = {
         "area_zone_2000": area_zone_2000,
-        "area_ssp3": area_ssp3_only,
-        "area_ssp23": area_ssp23_only,
+        "area_ssp3_only": area_ssp3_only,
+        "area_ssp2_3_only": area_ssp23_only,
         "area_committed": area_committed,
         "area_stable": area_stable,
     }
     df = pd.DataFrame({k: np.atleast_1d(v) for k, v in data.items()})
-    df["perc_ssp3"] = df.area_ssp3 / df.area_zone_2000 * 100
-    df["perc_ssp23"] = df.area_ssp23 / df.area_zone_2000 * 100
-    df["perc_comitted"] = df.area_committed / df.area_zone_2000 * 100
+    df["perc_ssp3_only"] = df.area_ssp3_only / df.area_zone_2000 * 100
+    df["perc_ssp2_3_only"] = df.area_ssp2_3_only / df.area_zone_2000 * 100
+    df["perc_committed"] = df.area_committed / df.area_zone_2000 * 100
     df["perc_stable"] = df.area_stable / df.area_zone_2000 * 100
 
     return df
@@ -1585,12 +1585,12 @@ def get_mapped_avoidance_3way(da_ssp1, da_ssp2, da_ssp3, y1, y2, landfrac):
     s3 = shifted(da_ssp3)
 
     stable = ~s1 & ~s2 & ~s3  # nobody shifts
-    ssp3_only = ~s1 & ~s2 & s3  # fully avoidable: only worst case shifts
+    ssp3_only = ~s1 & ~s2 & s3  # moderately avoidable: only worst case shifts
     ssp23_only = ~s1 & s2 & s3  # partially avoidable: avoided under SSP1
     committed = s1 & s2 & s3  # all scenarios shift — unavoidable
 
-    classification = xr.where(stable, 0, 4)
-    classification = xr.where(ssp3_only, 1, classification)  # fully avoidable
+    classification = xr.where(stable, 0, 4) # stable or 'other'
+    classification = xr.where(ssp3_only, 1, classification)  # moderately avoidable
     classification = xr.where(ssp23_only, 2, classification)  # partially avoidable
     classification = xr.where(committed, 3, classification)  # committed
     classification = classification.to_dataset(name='classification')
