@@ -22,7 +22,8 @@ def create_hlz_files(out_dir: Path, file_tag: str, holdridge_centroid_df: pd.Dat
     hlz_agg.to_netcdf(out_dir / f'hlz_ds_agg_{file_tag}.nc')
 
 
-def get_squared_diff(da1: np.array, da2: np.array, lognorm: bool = True) -> np.array:
+def get_squared_diff(da1: np.array, da2: np.array, lognorm: bool = True,
+                     weight: float = 1.0) -> np.array:
     """Get squared difference between two input arrays
 
     Args:
@@ -37,8 +38,10 @@ def get_squared_diff(da1: np.array, da2: np.array, lognorm: bool = True) -> np.a
     if lognorm:
         da1 = xr.where(da1 <= 1e-6, 1e-6, da1)
         da2 = xr.where(da2 <= 1e-6, 1e-6, da2)
-        return (np.log2(da1) - np.log2(da2)) ** 2
-    return (da1 - da2) ** 2
+        diff = np.log2(da1) - np.log2(da2)
+    else:
+        diff = da1 - da2
+    return (diff ** 2) * weight
 
 
 def euclidean_distance(
@@ -71,10 +74,18 @@ def euclidean_distance(
     precip_dist = get_squared_diff(precip_1, precip_2, lognorm=True)
 
     return np.sqrt(pet_dist + temp_dist + precip_dist)
+    
+def euclidean_distance_weighted(arid_1, arid_2, biotemp_1, biotemp_2, precip_1, precip_2, pet_weight=1.0):
+    pet_dist = get_squared_diff(arid_1, arid_2, lognorm=True) * pet_weight
+    temp_dist = get_squared_diff(biotemp_1, biotemp_2, lognorm=True)
+    precip_dist = get_squared_diff(precip_1, precip_2, lognorm=True)
+
+    return np.sqrt(pet_dist + temp_dist + precip_dist)
 
 
 def get_closest_centroid(
-    arid_flat, biotemp_flat, precip_flat, centroid_dat, hypertropical=False
+    arid_flat, biotemp_flat, precip_flat, centroid_dat, hypertropical=False,
+    weight=1.0
 ):
     """Return the closest centroid"""
 
@@ -89,8 +100,8 @@ def get_closest_centroid(
     hold_precip = dat["precip"].values
 
     # calculate euclidean distance
-    euclid_dist = euclidean_distance(
-        arid_flat, hold_arid, biotemp_flat, hold_temp, precip_flat, hold_precip
+    euclid_dist = euclidean_distance_weighted(
+        arid_flat, hold_arid, biotemp_flat, hold_temp, precip_flat, hold_precip, pet_weight=weight
     )
 
     # assign closest centroid biome
@@ -105,7 +116,8 @@ def get_closest_centroid(
 
 
 def classify_holdridge_zones(
-    ds: xr.Dataset, centroid_dat: pd.DataFrame, holdridge_zones: list[str]
+    ds: xr.Dataset, centroid_dat: pd.DataFrame, holdridge_zones: list[str],
+    weight
 ) -> xr.DataArray:
     """Classify Holdridge Life Zones for a set of gridcells
 
@@ -117,7 +129,7 @@ def classify_holdridge_zones(
     Returns:
         xr.DataArray: holdridge life zones
     """
-
+    
     # flatten grid for vectorized distance computation
     dat_flat = ds.stack(grid=("lat", "lon"))
 
@@ -134,7 +146,7 @@ def classify_holdridge_zones(
     )
 
     # correct for frost free areas
-    hzones = lat_regions.copy()
+    hzones = np.array(lat_regions, dtype=object).ravel() 
 
     # subtropical when latitude zone is warm temperatue but no frost
     is_sub_tropical = (lat_zones == "warm temperate") & frost_free_vals
@@ -152,6 +164,7 @@ def classify_holdridge_zones(
             precip_flat[is_hypertropical],
             centroid_dat,
             hypertropical=True,
+            weight=weight,
         )
         hzones[is_hypertropical] = lat_regions_hyper
 
