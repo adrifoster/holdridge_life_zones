@@ -47,13 +47,13 @@ def plot_figure2(data_dir, out_dir, style, exclude_zones):
     plt.savefig(out_dir / "Figure2.png", dpi=300, bbox_inches="tight")
 
 
-def plot_supporting_info_figure4(data_dir, out_dir, style, exclude_zones):
+def plot_SI_figure6(data_dir, out_dir, style, exclude_zones):
     df_prop = pd.read_csv(data_dir / "prop_diffs_245.csv")
     plotting.plot_prop_change(df_prop, style["zones"], exclude_zones)
-    plt.savefig(out_dir / "FigureS4.png", dpi=300, bbox_inches="tight")
+    plt.savefig(out_dir / "FigureS6.png", dpi=300, bbox_inches="tight")
 
 
-def plot_supporting_info_figure5(data_dir, out_dir, style):
+def plot_SI_figure7(data_dir, out_dir, style):
     zones = [
         xr.open_dataarray(data_dir / f"modal_zone_245_{yr}.nc")
         for yr in (2000, 2050, 2095)
@@ -69,17 +69,23 @@ def plot_supporting_info_figure5(data_dir, out_dir, style):
         legend=True,
         labels=style["zones"],
     )
-    plt.savefig(out_dir / "FigureS5.png", dpi=300, bbox_inches="tight")
+    plt.savefig(out_dir / "FigureS7.png", dpi=300, bbox_inches="tight")
 
 
-def plot_supporting_info_figure6(data_dir, out_dir):
+def plot_SI_figure8(data_dir, out_dir):
     over_30 = xr.open_dataset(data_dir / "temperature_exceedance_245.nc")
     over_30_df = pd.read_csv(data_dir / "prop_temperature_exceedance_245.csv")
     plotting.plot_prob_exceedance(over_30, [1967, 2050, 2095], over_30_df)
-    plt.savefig(out_dir / "FigureS6.png", dpi=300, bbox_inches="tight")
+    plt.savefig(out_dir / "FigureS8.png", dpi=300, bbox_inches="tight")
 
 
-def plot_supporting_info_figure7(data_dir, out_dir):
+def plot_SI_figure9(data_dir, out_dir, style):
+    hyper_trend_df = pd.read_csv(data_dir / "hypertropical_trends.csv")
+    plotting.plot_hypertropical_clim_trends(hyper_trend_df, style)
+    plt.savefig(out_dir / "FigureS9.png", dpi=300, bbox_inches="tight")
+
+
+def plot_SI_figure10(data_dir, out_dir):
     clim_trends = xr.open_dataset(data_dir / "clim_trends_bundle_245.nc")
 
     precip_rate = analysis.slope_to_pct(clim_trends.precip_trend_mn)
@@ -99,10 +105,10 @@ def plot_supporting_info_figure7(data_dir, out_dir):
         masks=[precip_mask, aridity_mask],
         extend_type="both",
     )
-    plt.savefig(out_dir / "FigureS7.png", dpi=300, bbox_inches="tight")
+    plt.savefig(out_dir / "FigureS10.png", dpi=300, bbox_inches="tight")
 
 
-def plot_supporting_info_figure8(data_dir, out_dir):
+def plot_SI_figure11(data_dir, out_dir):
 
     clim_trends = xr.open_dataset(data_dir / "clim_trends_bundle_245.nc")
     hlz_ens = xr.open_dataset(data_dir / "hlz_ds_agg_245.nc")
@@ -122,7 +128,7 @@ def plot_supporting_info_figure8(data_dir, out_dir):
         masks=stable_mask,
         hatch_color="#D3D3D3",
     )
-    plt.savefig(out_dir / "FigureS8.png", dpi=300, bbox_inches="tight")
+    plt.savefig(out_dir / "FigureS11.png", dpi=300, bbox_inches="tight")
 
 
 def plot_figure3(data_dir, out_dir):
@@ -144,16 +150,17 @@ def plot_figure4(data_dir, out_dir):
     plt.savefig(out_dir / "Figure4.png", dpi=300, bbox_inches="tight")
 
 
-def plot_supporting_info_figure9(data_dir, out_dir):
-    prob_df = pd.read_csv(data_dir / "prob_persistent_245.csv")
-    plotting.plot_prop_land_area_prob(prob_df)
-    plt.savefig(out_dir / "FigureS9.png", dpi=300, bbox_inches="tight")
+def plot_SI_figure12(data_dir, out_dir):
+    prob_df_370 = pd.read_csv(data_dir / "prob_persistent_370.csv")
+    prob_df_245 = pd.read_csv(data_dir / "prob_persistent_245.csv")
+    plotting.plot_prop_land_area_prob(prob_df_245, prob_df_370)
+    plt.savefig(out_dir / "FigureS12.png", dpi=300, bbox_inches="tight")
 
 
-def plot_supporting_info_figure10(data_dir, out_dir):
+def plot_SI_figure13(data_dir, out_dir):
     agree_frac_2095 = xr.open_dataset(data_dir / "agree_frac_245_2095.nc")
     plotting.plot_classification_agreement(agree_frac_2095.agreement_fraction)
-    plt.savefig(out_dir / "FigureS10.png", dpi=300, bbox_inches="tight")
+    plt.savefig(out_dir / "FigureS13.png", dpi=300, bbox_inches="tight")
 
 
 def plot_figure5(data_dir, out_dir, style):
@@ -176,10 +183,10 @@ def plot_figure5(data_dir, out_dir, style):
     plt.savefig(out_dir / "Figure5.png", dpi=300, bbox_inches="tight")
 
 
-def plot_supporting_info_figure11(data_dir, out_dir):
+def plot_SI_figure14(data_dir, out_dir):
     south_migration_df = pd.read_csv(data_dir / "boreal_migration_df_south_245.csv")
     plotting.plot_boundary_migration(south_migration_df)
-    plt.savefig(out_dir / "FigureS11.png", dpi=300, bbox_inches="tight")
+    plt.savefig(out_dir / "FigureS14.png", dpi=300, bbox_inches="tight")
 
 
 def plot_figure6(data_dir, out_dir):
@@ -190,16 +197,16 @@ def plot_figure6(data_dir, out_dir):
     plt.savefig(out_dir / "Figure6.png", dpi=300, bbox_inches="tight")
 
 
-def plot_supporting_info_figure12(data_dir, out_dir):
+def plot_SI_figure15(data_dir, out_dir):
     north_migration_df_126 = pd.read_csv(data_dir / "boreal_migration_df_north_126.csv")
     plotting.plot_boundary_migration(north_migration_df_126, plot_type="spaghetti")
-    plt.savefig(out_dir / "FigureS12.png", dpi=300, bbox_inches="tight")
+    plt.savefig(out_dir / "FigureS15.png", dpi=300, bbox_inches="tight")
 
 
-def plot_supporting_info_figure13(data_dir, out_dir):
+def plot_SI_figure16(data_dir, out_dir):
     dominant = xr.open_dataset(data_dir / "dominant_driver_245.nc")
     plotting.plot_dominant_driver(dominant.dominant_driver)
-    plt.savefig(out_dir / "FigureS13.png", dpi=300, bbox_inches="tight")
+    plt.savefig(out_dir / "FigureS16.png", dpi=300, bbox_inches="tight")
 
 
 def plot_all_figures(data_dir, out_dir, style, exclude_zones):
@@ -212,17 +219,18 @@ def plot_all_figures(data_dir, out_dir, style, exclude_zones):
     plot_figure5(data_dir, out_dir, style)
     plot_figure6(data_dir, out_dir)
 
-    # extended data figures
-    plot_supporting_info_figure4(data_dir, out_dir, style, exclude_zones)
-    plot_supporting_info_figure5(data_dir, out_dir, style)
-    plot_supporting_info_figure6(data_dir, out_dir)
-    plot_supporting_info_figure7(data_dir, out_dir)
-    plot_supporting_info_figure8(data_dir, out_dir)
-    plot_supporting_info_figure9(data_dir, out_dir)
-    plot_supporting_info_figure10(data_dir, out_dir)
-    plot_supporting_info_figure11(data_dir, out_dir)
-    plot_supporting_info_figure12(data_dir, out_dir)
-    plot_supporting_info_figure13(data_dir, out_dir)
+    # SI figures
+    plot_SI_figure6(data_dir, out_dir, style, exclude_zones)
+    plot_SI_figure7(data_dir, out_dir, style)
+    plot_SI_figure8(data_dir, out_dir)
+    plot_SI_figure9(data_dir, out_dir, style)
+    plot_SI_figure10(data_dir, out_dir)
+    plot_SI_figure11(data_dir, out_dir)
+    plot_SI_figure12(data_dir, out_dir)
+    plot_SI_figure13(data_dir, out_dir)
+    plot_SI_figure14(data_dir, out_dir)
+    plot_SI_figure15(data_dir, out_dir)
+    plot_SI_figure16(data_dir, out_dir)
 
 
 def main():

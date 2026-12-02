@@ -1,8 +1,15 @@
 """Helper functions for validating Holdridge Biomes against Dinerstein Ecoregions"""
 
+import yaml
 import numpy as np
 import pandas as pd
 import xarray as xr
+
+def load_dinerstein_mapping(cfg_file):
+    with open(cfg_file) as f:
+        cfg = yaml.safe_load(f)
+    return {k: set(v) for k, v in cfg["hlz_to_dinerstein"].items()}
+
 
 def calculate_agreement_map(hlz_da: xr.DataArray, ecoregions: xr.DataArray,
                             mapping_dict: dict[int, set[int]],

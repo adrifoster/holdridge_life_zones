@@ -19,8 +19,6 @@ from matplotlib.colors import ListedColormap, BoundaryNorm
 import cartopy.crs as ccrs
 import cartopy.feature as cfeature
 
-from holdridge_life_zones.analysis import slope_to_pct
-
 LABEL_FIX = {"arctic & alpine desert": "arctic &\nalpine desert"}
 
 _YEAR_PALETTE = {
@@ -1860,57 +1858,44 @@ def plot_confusion_matrix(ct, style, hlz_to_dinerstein):
     fig.tight_layout()
 
 
-def plot_hypertropical_clim_trends(trend_ds, start, end, nyrs_data, style):
+def plot_hypertropical_clim_trends(df, style, lo=-100, hi=100):
 
     fig, axes = plt.subplots(2, 3, figsize=(14, 8), sharex=False, sharey=False)
-    
-    fro = [10, 11, 12]
-    to = [13, 14, 15]
-    
+
+    fro = sorted(df.z_start.unique())
+    to = sorted(df.z_end.unique())
+
     for (ax_top, ax_bot), z_end in zip(axes.T, to):
+        sub = df[df.z_end == z_end]
         for z_start in fro:
-            mask = (start == z_start) & (end == z_end)
-            masked = trend_ds.where(mask)
-    
-            prec_slope = masked.slope_precipitation_T.values.ravel()
-            pet_slope = (masked.slope_aridity_T + masked.slope_precipitation_T).values.ravel()
-    
-            x = masked.slope_temperature.values.ravel() * nyrs_data
-            y_prec = slope_to_pct(prec_slope*nyrs_data)
-            y_pet = slope_to_pct(pet_slope*nyrs_data)
-            y_arid = slope_to_pct(masked.slope_aridity_T.values.ravel()*nyrs_data)
-    
-            keep = ~np.isnan(x) & ~np.isnan(y_arid) & ~np.isnan(y_prec)
+            grp = sub[sub.z_start == z_start]
             kw = dict(s=2, alpha=0.3, c=style['color_dict'][z_start],
                       label=f"from {style['label_dict'][z_start]}",
                       rasterized=True)
-            ax_top.scatter(x[keep], y_arid[keep], **kw)
-            ax_bot.scatter(y_prec[keep], y_pet[keep], **kw)
-    
-            lo = -100
-            hi = 100
-            ax_bot.set_xlim(lo, hi)
-            ax_bot.set_ylim(lo, hi)
-            ax_bot.xaxis.set_major_locator(plt.MultipleLocator(50))
-            ax_bot.xaxis.set_minor_locator(plt.MultipleLocator(25))
-            ax_bot.axvline(0, color="black", lw=1, linestyle="dashed")
-    
-            ax_top.set_ylim(lo, hi)
-            ax_top.xaxis.set_minor_locator(plt.MultipleLocator(0.5))
-        
-            ax_top.set_title(f"to {style['label_dict'][z_end]}")
-            
-            for ax in (ax_top, ax_bot):
-                ax.axhline(0, color="black", lw=1, linestyle="dashed")
-                ax.tick_params(axis="both", which="major", labelsize=10, direction="out")
-                ax.tick_params(axis="both", which="minor", direction="out")
-                ax.spines["top"].set_visible(False)
-                ax.spines["right"].set_visible(False)
-                ax.grid(alpha=0.3, linestyle="--", linewidth=0.5)
-    
+            ax_top.scatter(grp.temp_change, grp.arid_pct, **kw)
+            ax_bot.scatter(grp.prec_pct, grp.pet_pct, **kw)
+
+        ax_bot.set_xlim(lo, hi)
+        ax_bot.set_ylim(lo, hi)
+        ax_bot.xaxis.set_major_locator(plt.MultipleLocator(50))
+        ax_bot.xaxis.set_minor_locator(plt.MultipleLocator(25))
+        ax_bot.axvline(0, color="black", lw=1, linestyle="dashed")
+
+        ax_top.set_ylim(lo, hi)
+        ax_top.xaxis.set_minor_locator(plt.MultipleLocator(0.5))
+        ax_top.set_title(f"to {style['label_dict'][z_end]}")
+
+        for ax in (ax_top, ax_bot):
+            ax.axhline(0, color="black", lw=1, linestyle="dashed")
+            ax.tick_params(axis="both", which="major", labelsize=10, direction="out")
+            ax.tick_params(axis="both", which="minor", direction="out")
+            ax.spines["top"].set_visible(False)
+            ax.spines["right"].set_visible(False)
+            ax.grid(alpha=0.3, linestyle="--", linewidth=0.5)
+
         ax_top.set_xlabel("Total uncapped biotemperature change (ºC)")
         ax_bot.set_xlabel("Total precipitation change (%)")
-        
+
     axes[0, 0].set_ylabel("Total aridity (PET/P) change (%)")
     axes[1, 0].set_ylabel("Total PET change (%)")
     axes[0, 2].legend(markerscale=5, loc="upper left", bbox_to_anchor=(1.0, 1.0))

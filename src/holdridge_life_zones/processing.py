@@ -14,6 +14,7 @@ from scipy.spatial import cKDTree
 from holdridge_life_zones import config
 from holdridge_life_zones import climate
 from holdridge_life_zones import lens2
+from holdridge_life_zones.analysis import slope_to_pct
 
 ANTARCTICA_LAT = -60.0
 
@@ -1854,3 +1855,74 @@ def add_provenance(ds, scenario, description):
         "history": "Generated from CESM2-LE via GetCESM2Data + ProcessData notebooks",
     })
     return ds
+
+
+def add_biotemp_nocap(clim_ds, tempC_ds, var='biotemp_no30cap'):
+    new = tempC_ds[var].assign_coords(
+        lat=clim_ds.lat, lon=clim_ds.lon
+    )
+    clim_ds["biotemp_nocap"] = new
+    return clim_ds
+
+
+def get_dominant_driver(trend_ds, tstart, tend, scenario):
+    
+    T_mean = trend_ds.T_frac.mean(dim="ensemble")
+    P_mean = trend_ds.P_frac.mean(dim="ensemble")
+    A_mean = trend_ds.A_frac.mean(dim="ensemble")
+
+    drivers = xr.concat([np.abs(T_mean), np.abs(P_mean), np.abs(A_mean)],
+                        dim="driver").assign_coords(driver=["temperature", "precipitation", "aridity"])
+    valid = drivers.notnull().any(dim="driver")
+    filled = drivers.fillna(-np.inf)
+    dominant = filled.argmax(dim="driver").where(valid).to_dataset(name='dominant_driver')
+    
+    dominant['dominant_driver'].attrs.pop("cell_methods", None)
+    dominant["dominant_driver"].attrs = {
+        "long_name": "Dominant driver of climate-space change",
+        "description": (
+            "Climate variable contributing the largest ensemble-mean fraction "
+            f"of the squared magnitude of the {tstart}-{tend} climate-space trend vector. "
+            "Integer codes: 0 = temperature, 1 = precipitation, 2 = aridity."
+        ),
+        "flag_values": "0, 1, 2",
+        "flag_meanings": "temperature precipitation aridity",
+        "units": "1",
+    }
+
+    dominant.attrs = {
+        "title": f"Dominant driver of climate-space change under {scenario}",
+        "description": (
+            "For each land grid cell, the climate variable with the largest "
+            "ensemble-mean fractional contribution to the squared log2-space "
+            f"climate-space trend, {tstart}-{tend}."
+        ),
+        "source_model": "CESM2-LE",
+        "scenario": scenario,
+    }
+    return dominant
+
+
+def build_hypertropical_trend_df(trend_ds, start, end, nyrs_data,
+                                 fro=(10, 11, 12), to=(13, 14, 15)):
+    dfs = []
+    for z_end in to:
+        for z_start in fro:
+            masked = trend_ds.where((start == z_start) & (end == z_end))
+
+            prec_slope = masked.slope_precipitation_T.values.ravel()
+            arid_slope = masked.slope_aridity_T.values.ravel()
+            pet_slope = arid_slope + prec_slope
+
+            df = pd.DataFrame({
+                "z_start": z_start,
+                "z_end": z_end,
+                "temp_change": masked.slope_temperature.values.ravel() * nyrs_data,
+                "prec_pct": slope_to_pct(prec_slope * nyrs_data),
+                "pet_pct": slope_to_pct(pet_slope * nyrs_data),
+                "arid_pct": slope_to_pct(arid_slope * nyrs_data),
+            })
+            # same as your `keep` mask
+            dfs.append(df.dropna(subset=["temp_change", "arid_pct", "prec_pct"]))
+
+    return pd.concat(dfs, ignore_index=True)

@@ -7,10 +7,10 @@ import pandas as pd
 from holdridge_life_zones import utils
 from holdridge_life_zones import climate
 
-def create_hlz_files(out_dir: Path, file_tag: str, holdridge_centroid_df: pd.DataFrame,
+def create_hlz_files(in_dir: Path, out_dir: Path, file_tag: str, holdridge_centroid_df: pd.DataFrame,
                      holdridge_dat: pd.DataFrame, holdridge_zones: list[str]):
     
-    lens_clim_file = out_dir / f'climate_data_{file_tag}_rolling.nc'
+    lens_clim_file = in_dir / f'climate_data_{file_tag}_rolling.nc'
     lens_clim = xr.open_dataset(lens_clim_file)
 
     # fully classified ensemble (original expanded zones)
