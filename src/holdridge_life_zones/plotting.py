@@ -10,11 +10,16 @@ import matplotlib
 import matplotlib.colors as mplcolors
 import matplotlib.pyplot as plt
 import matplotlib.patches as mpatches
+from matplotlib.patches import Rectangle
+import matplotlib as mpl
 from matplotlib.patches import Patch
+from matplotlib.lines import Line2D
 from matplotlib.ticker import FixedLocator
 from matplotlib.colors import ListedColormap, BoundaryNorm
 import cartopy.crs as ccrs
 import cartopy.feature as cfeature
+
+from holdridge_life_zones.analysis import slope_to_pct
 
 LABEL_FIX = {"arctic & alpine desert": "arctic &\nalpine desert"}
 
@@ -96,6 +101,42 @@ def choose_subplot_dimensions(num_plots: int) -> tuple[int, int]:
     return math.ceil(num_plots / 3), 3
 
 
+def plot_holdridge(
+    da: xr.DataArray,
+    title: str,
+    cols: str,
+    highlight_no_analog: bool = False,
+    width=10,
+    height=7,
+    legend=False,
+    labels=None,
+    mask=None
+):
+
+    fig, ax = plt.subplots(
+        1,
+        1,
+        figsize=(width, height),
+        subplot_kw=dict(projection=ccrs.Robinson()),
+        layout="compressed",
+    )
+    cmap = mplcolors.ListedColormap(cols)
+    map_function(ax, da, title, cmap=cmap, vmin=-0.5, vmax=len(cols) - 0.5)
+    
+    if mask is not None:
+        ax.contourf(
+            da.lon, da.lat, mask.astype(int),
+            levels=[0.5, 1.5],
+            hatches=["..."],
+            colors="none",
+            transform=ccrs.PlateCarree(),
+            zorder=10,
+        )
+        ax.gridlines(
+            draw_labels=False, dms=True, x_inline=False, y_inline=False, alpha=0.5
+        )
+
+
 def plot_multi_holdridge(
     das: list[xr.DataArray],
     titles: list[str],
@@ -127,19 +168,18 @@ def plot_multi_holdridge(
 
     for i, da in enumerate(das):
         map_function(axes[i], da, titles[i], cmap=cmap, vmin=-0.5, vmax=len(cols) - 0.5)
-
+    
         if highlight_no_analog:
-            mask = da.where(da >= 13)
-            axes[i].contourf(
-                da.lon,
-                da.lat,
-                mask,
-                1,
+            mask = (da >= 13).astype(int)
+            cs = axes[i].contourf(
+                da.lon, da.lat, (da >= 13).astype(int),
+                levels=[0.5, 1.5],
                 hatches=["..."],
                 colors="none",
-                alpha=0,
                 transform=ccrs.PlateCarree(),
+                zorder=10,
             )
+            #cs.set_edgecolor("k")
         axes[i].gridlines(
             draw_labels=False, dms=True, x_inline=False, y_inline=False, alpha=0.5
         )
@@ -1394,20 +1434,20 @@ def plot_trend(
             )
 
 
-def plot_prop_land_area_prob(df):
+def plot_prop_land_area_prob(df_ssp2, df_ssp3):
 
     fig, ax = plt.subplots(figsize=(7, 5))
 
-    ax.plot(
-        df["year"],
-        df["mid_prob"],
-        c="#70A0CD",
-        lw=2,
-        label="Moderate (0.2–0.6) probability",
-    )
-    ax.plot(
-        df["year"], df["high_prob"], c="#C47900", lw=2, label="High (>0.8) probability"
-    )
+
+    ax.plot(df_ssp2["year"], df_ssp2["mid_prob"], c="#70A0CD", lw=2,
+            label="Moderate (0.2–0.6)")
+    ax.plot(df_ssp2["year"], df_ssp2["high_prob"], c="#C47900", lw=2,
+            label="High (>0.8)")
+
+    ax.plot(df_ssp3["year"], df_ssp3["mid_prob"], c="#70A0CD", lw=2,
+            linestyle="--", label="Moderate (0.2–0.6)0")
+    ax.plot(df_ssp3["year"], df_ssp3["high_prob"], c="#C47900", lw=2,
+            linestyle="--", label="High (>0.8)")
 
     ax.set_xlim(2000, 2095)
     ax.set_ylim(0, 40)
@@ -1425,7 +1465,19 @@ def plot_prop_land_area_prob(df):
 
     ax.grid(alpha=0.3, linestyle="--", linewidth=0.5)
 
-    ax.legend(frameon=False, fontsize=10, loc="upper left")
+    color_handles = [
+        Line2D([], [], c="#70A0CD", lw=2, label="Moderate (0.2–0.6) probability"),
+        Line2D([], [], c="#C47900", lw=2, label="High (>0.8) probability"),
+    ]
+    style_handles = [
+        Line2D([], [], c="black", lw=2, label="SSP2-4.5"),
+        Line2D([], [], c="black", lw=2, linestyle="--", label="SSP3-7.0"),
+    ]
+
+    leg1 = ax.legend(handles=color_handles, frameon=False, fontsize=10, loc="upper left")
+    ax.add_artist(leg1)
+    ax.legend(handles=style_handles, frameon=False, fontsize=10, loc="upper left",
+              bbox_to_anchor=(0, 0.88))
     plt.tight_layout()
 
 
@@ -1723,3 +1775,143 @@ def plot_split_diff(df):
     ax.legend(frameon=False, fontsize=9, loc="upper left")
     fig.tight_layout()
 
+
+def to_180(da):
+    da = da.assign_coords(lon=(((da.lon + 180) % 360) - 180))
+    return da.sortby("lon")
+
+
+def plot_match_map(agree, valid):
+
+    cmap = ListedColormap(["#e66101", "#2c7bb6"]) 
+    cmap.set_bad("lightgray")
+    
+    match_map = agree.where(valid)
+    if 'ensemble' in match_map.dims:
+        plot_dat = to_180(match_map.mean(dim='ensemble') * 100.0)
+    else:
+        plot_dat = to_180(match_map * 100.0)
+    
+    _, ax = plt.subplots(figsize=(10, 5),subplot_kw={"projection": ccrs.Robinson()})
+    map_function(ax, plot_dat, None, cmap=cmap, vmin=0, vmax=100)
+    ax.gridlines(draw_labels=False, dms=True, x_inline=False, y_inline=False)
+    ax.set_extent([-180, 180, -60, 89], crs=ccrs.PlateCarree())
+    ax.legend(
+        handles=[
+            Patch(facecolor="#2c7bb6", label="Agree"),
+            Patch(facecolor="#e66101", label="Disagree"),
+            Patch(facecolor="lightgray", label="Excluded"),
+        ],
+        loc="lower left", frameon=True, fontsize=11,
+        bbox_to_anchor=(1.0, 0.35)
+    )
+
+
+def plot_confusion_matrix(ct, style, hlz_to_dinerstein):
+    zone_order = [0, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+    biome_order = [99, 11, 6, 8, 5, 4, 12, 13, 7, 2, 1, 3]
+
+    biome_names = {99: "Rock & ice",
+                11: "Tundra",
+                6: "Boreal/taiga",
+                8: "Temperate grassland",
+                5: "Temperate conifer", 
+                4: "Temperate broadleaf",
+                12: "Mediterranean",
+                13: "Desert/xeric",
+                7: "Savanna/grassland", 
+                2: "Trop. dry forest",
+                1: "Trop. moist forest",
+                3: "Trop. conifer"}
+
+    zrows = [z for z in zone_order if z in ct.index]
+    bcols = [b for b in biome_order if b in ct.columns]
+    M = ct.reindex(index=zrows, columns=bcols).fillna(0).values
+
+    cmap = mpl.colormaps["Blues"].copy()
+    cmap.set_bad("white")
+
+    M_plot = np.ma.masked_less_equal(M, 0.01)
+
+    fig, ax = plt.subplots(figsize=(9, 9))
+    im = ax.imshow(M_plot, cmap=cmap, vmin=0, vmax=1, aspect="auto")
+    for i in range(len(zrows)):
+        for j in range(len(bcols)):
+            v = M[i, j]
+            if v > 0.01:
+                ax.text(j, i, f"{v*100:.0f}", ha="center", va="center",
+                        fontsize=7, color="white" if v > 0.5 else "black")
+
+    ax.set_xticks(range(len(bcols)))
+    ax.set_xticklabels([biome_names[b] for b in bcols], rotation=45, ha="right")
+    ax.set_yticks(range(len(zrows)))
+    ax.set_yticklabels([style['label_dict'][z] for z in zrows])
+    ax.set_xlabel("Dinerstein biome")
+    ax.set_ylabel("Holdridge life zone")
+
+    # outline the crosswalk-accepted (agreement) cells in red
+    for i, z in enumerate(zrows):
+        for j, b in enumerate(bcols):
+            if b in hlz_to_dinerstein.get(z, set()):
+                ax.add_patch(Rectangle((j-0.5, i-0.5), 1, 1, fill=False,
+                                    edgecolor="#c0392b", lw=2.0))
+
+    fig.colorbar(im, ax=ax, shrink=0.55, label="Fraction of zone area")
+    fig.tight_layout()
+
+
+def plot_hypertropical_clim_trends(trend_ds, start, end, nyrs_data, style):
+
+    fig, axes = plt.subplots(2, 3, figsize=(14, 8), sharex=False, sharey=False)
+    
+    fro = [10, 11, 12]
+    to = [13, 14, 15]
+    
+    for (ax_top, ax_bot), z_end in zip(axes.T, to):
+        for z_start in fro:
+            mask = (start == z_start) & (end == z_end)
+            masked = trend_ds.where(mask)
+    
+            prec_slope = masked.slope_precipitation_T.values.ravel()
+            pet_slope = (masked.slope_aridity_T + masked.slope_precipitation_T).values.ravel()
+    
+            x = masked.slope_temperature.values.ravel() * nyrs_data
+            y_prec = slope_to_pct(prec_slope*nyrs_data)
+            y_pet = slope_to_pct(pet_slope*nyrs_data)
+            y_arid = slope_to_pct(masked.slope_aridity_T.values.ravel()*nyrs_data)
+    
+            keep = ~np.isnan(x) & ~np.isnan(y_arid) & ~np.isnan(y_prec)
+            kw = dict(s=2, alpha=0.3, c=style['color_dict'][z_start],
+                      label=f"from {style['label_dict'][z_start]}",
+                      rasterized=True)
+            ax_top.scatter(x[keep], y_arid[keep], **kw)
+            ax_bot.scatter(y_prec[keep], y_pet[keep], **kw)
+    
+            lo = -100
+            hi = 100
+            ax_bot.set_xlim(lo, hi)
+            ax_bot.set_ylim(lo, hi)
+            ax_bot.xaxis.set_major_locator(plt.MultipleLocator(50))
+            ax_bot.xaxis.set_minor_locator(plt.MultipleLocator(25))
+            ax_bot.axvline(0, color="black", lw=1, linestyle="dashed")
+    
+            ax_top.set_ylim(lo, hi)
+            ax_top.xaxis.set_minor_locator(plt.MultipleLocator(0.5))
+        
+            ax_top.set_title(f"to {style['label_dict'][z_end]}")
+            
+            for ax in (ax_top, ax_bot):
+                ax.axhline(0, color="black", lw=1, linestyle="dashed")
+                ax.tick_params(axis="both", which="major", labelsize=10, direction="out")
+                ax.tick_params(axis="both", which="minor", direction="out")
+                ax.spines["top"].set_visible(False)
+                ax.spines["right"].set_visible(False)
+                ax.grid(alpha=0.3, linestyle="--", linewidth=0.5)
+    
+        ax_top.set_xlabel("Total uncapped biotemperature change (ºC)")
+        ax_bot.set_xlabel("Total precipitation change (%)")
+        
+    axes[0, 0].set_ylabel("Total aridity (PET/P) change (%)")
+    axes[1, 0].set_ylabel("Total PET change (%)")
+    axes[0, 2].legend(markerscale=5, loc="upper left", bbox_to_anchor=(1.0, 1.0))
+    plt.tight_layout()

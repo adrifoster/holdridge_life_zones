@@ -124,7 +124,7 @@ def area_mean(
     return weighted_mean
 
 
-def calculate_biotemperature(temp: xr.DataArray) -> xr.DataArray:
+def calculate_biotemperature(temp: xr.DataArray, cap_both=True) -> xr.DataArray:
     """Calculates biotemperature from input temperature
 
     Args:
@@ -135,7 +135,10 @@ def calculate_biotemperature(temp: xr.DataArray) -> xr.DataArray:
     """
 
     # clip temperatures between 0 and 30 °C
-    temp_bio = xr.where(temp >= 30.0, 30.0, temp)
+    if cap_both:
+        temp_bio = xr.where(temp >= 30.0, 30.0, temp)
+    else:
+        temp_bio = temp
     temp_bio = xr.where(temp_bio <= 0.0, 0.0, temp_bio)
 
     # annual mean biotemperature

@@ -16,7 +16,7 @@ DATA_DIR = Path(__file__).resolve().parents[2] / "package_data"
 PLOT_DIR = Path(__file__).resolve().parents[2] / "plots"
 PLOT_DIR.mkdir(exist_ok=True)
 
-HYPERTROPICAL_ZONES = [
+EXCLUDE_ZONES = [
     "hypertropical desert",
     "hypertropical dry forest",
     "hypertropical forest",
@@ -26,7 +26,7 @@ HYPERTROPICAL_ZONES = [
 
 def plot_figure1(data_dir, out_dir, style):
     zones = [
-        xr.open_dataarray(data_dir / f"modal_zone_370_{yr}.nc")
+        xr.open_dataarray(data_dir / f"modal_zone_245_{yr}.nc")
         for yr in (2000, 2050, 2095)
     ]
     plotting.plot_multi_holdridge(
@@ -39,23 +39,23 @@ def plot_figure1(data_dir, out_dir, style):
 
 
 def plot_figure2(data_dir, out_dir, style, exclude_zones):
-    land_area_means_370 = pd.read_csv(data_dir / "net_means_370.csv")
-    gross_means_370 = pd.read_csv(data_dir / "gross_means_370.csv")
+    land_area_means = pd.read_csv(data_dir / "net_means_245.csv")
+    gross_means = pd.read_csv(data_dir / "gross_means_245.csv")
     plotting.plot_land_area_change(
-        land_area_means_370, gross_means_370, style["zones"], exclude_zones
+        land_area_means, gross_means, style["zones"], exclude_zones
     )
     plt.savefig(out_dir / "Figure2.png", dpi=300, bbox_inches="tight")
 
 
 def plot_supporting_info_figure4(data_dir, out_dir, style, exclude_zones):
-    df_prop_370 = pd.read_csv(data_dir / "prop_diffs_370.csv")
-    plotting.plot_prop_change(df_prop_370, style["zones"], exclude_zones)
+    df_prop = pd.read_csv(data_dir / "prop_diffs_245.csv")
+    plotting.plot_prop_change(df_prop, style["zones"], exclude_zones)
     plt.savefig(out_dir / "FigureS4.png", dpi=300, bbox_inches="tight")
 
 
 def plot_supporting_info_figure5(data_dir, out_dir, style):
     zones = [
-        xr.open_dataarray(data_dir / f"modal_zone_370_{yr}.nc")
+        xr.open_dataarray(data_dir / f"modal_zone_245_{yr}.nc")
         for yr in (2000, 2050, 2095)
     ]
     plotting.plot_multi_holdridge(
@@ -73,20 +73,20 @@ def plot_supporting_info_figure5(data_dir, out_dir, style):
 
 
 def plot_supporting_info_figure6(data_dir, out_dir):
-    over_30 = xr.open_dataset(data_dir / "temperature_exceedance_370.nc")
-    over_30_df = pd.read_csv(data_dir / "prop_temperature_exceedance_370.csv")
+    over_30 = xr.open_dataset(data_dir / "temperature_exceedance_245.nc")
+    over_30_df = pd.read_csv(data_dir / "prop_temperature_exceedance_245.csv")
     plotting.plot_prob_exceedance(over_30, [1967, 2050, 2095], over_30_df)
     plt.savefig(out_dir / "FigureS6.png", dpi=300, bbox_inches="tight")
 
 
 def plot_supporting_info_figure7(data_dir, out_dir):
-    clim_trends_370 = xr.open_dataset(data_dir / "clim_trends_bundle_370.nc")
+    clim_trends = xr.open_dataset(data_dir / "clim_trends_bundle_245.nc")
 
-    precip_rate = analysis.slope_to_pct(clim_trends_370.precip_trend_mn)
-    precip_mask = xr.where(clim_trends_370.precip_trend_s2n < 1, 1, 0)
+    precip_rate = analysis.slope_to_pct(clim_trends.precip_trend_mn)
+    precip_mask = xr.where(clim_trends.precip_trend_s2n < 1, 1, 0)
 
-    aridity_rate = analysis.slope_to_pct(clim_trends_370.aridity_trend_mn)
-    aridity_mask = xr.where(clim_trends_370.aridity_trend_s2n < 1, 1, 0)
+    aridity_rate = analysis.slope_to_pct(clim_trends.aridity_trend_mn)
+    aridity_mask = xr.where(clim_trends.aridity_trend_s2n < 1, 1, 0)
 
     plotting.plot_trend(
         [precip_rate, aridity_rate],
@@ -104,16 +104,16 @@ def plot_supporting_info_figure7(data_dir, out_dir):
 
 def plot_supporting_info_figure8(data_dir, out_dir):
 
-    clim_trends_370 = xr.open_dataset(data_dir / "clim_trends_bundle_370.nc")
-    hlz_ens_370 = xr.open_dataset(data_dir / "hlz_ds_agg_370.nc")
+    clim_trends = xr.open_dataset(data_dir / "clim_trends_bundle_245.nc")
+    hlz_ens = xr.open_dataset(data_dir / "hlz_ds_agg_245.nc")
 
-    y2000 = hlz_ens_370.holdridge_agg_zone.sel(year=2000)
-    y2095 = hlz_ens_370.holdridge_agg_zone.sel(year=2095)
+    y2000 = hlz_ens.holdridge_agg_zone.sel(year=2000)
+    y2095 = hlz_ens.holdridge_agg_zone.sel(year=2095)
     stable = (y2000 == y2095).mean(dim="ensemble")
     stable_mask = stable > 0.75
 
     plotting.plot_trend(
-        clim_trends_370.climate_trend_mn,
+        clim_trends.climate_trend_mn,
         "Climate Space",
         "dimensionless",
         "viridis",
@@ -126,9 +126,10 @@ def plot_supporting_info_figure8(data_dir, out_dir):
 
 
 def plot_figure3(data_dir, out_dir):
+    in_file = 'transition_summary_245.csv'
     try:
         subprocess.run(
-            ["Rscript", str(Path(__file__).parent / "figure3_sankey.R"), str(data_dir), str(out_dir)],
+            ["Rscript", str(Path(__file__).parent / "figure3_sankey.R"), str(data_dir), str(in_file), str(out_dir)],
             check=True
         )
     except FileNotFoundError:
@@ -137,36 +138,36 @@ def plot_figure3(data_dir, out_dir):
 
 
 def plot_figure4(data_dir, out_dir):
-    prob_370 = xr.open_dataset(data_dir / "prob_persistent_shifts_370.nc")
+    prob = xr.open_dataset(data_dir / "prob_persistent_shifts_245.nc")
     decades = [2000, 2020, 2040, 2060, 2080, 2100]
-    plotting.plot_persistent_zone_changes(prob_370.prob, decades)
+    plotting.plot_persistent_zone_changes(prob.prob, decades)
     plt.savefig(out_dir / "Figure4.png", dpi=300, bbox_inches="tight")
 
 
 def plot_supporting_info_figure9(data_dir, out_dir):
-    prob_df = pd.read_csv(data_dir / "prob_persistent_370.csv")
+    prob_df = pd.read_csv(data_dir / "prob_persistent_245.csv")
     plotting.plot_prop_land_area_prob(prob_df)
     plt.savefig(out_dir / "FigureS9.png", dpi=300, bbox_inches="tight")
 
 
 def plot_supporting_info_figure10(data_dir, out_dir):
-    agree_frac_2095 = xr.open_dataset(data_dir / "agree_frac_370_2095.nc")
+    agree_frac_2095 = xr.open_dataset(data_dir / "agree_frac_245_2095.nc")
     plotting.plot_classification_agreement(agree_frac_2095.agreement_fraction)
     plt.savefig(out_dir / "FigureS10.png", dpi=300, bbox_inches="tight")
 
 
 def plot_figure5(data_dir, out_dir, style):
-    north_migration_df_370 = pd.read_csv(data_dir / "boreal_migration_df_north_370.csv")
-    hlz_agg_370 = xr.open_dataset(data_dir / "hlz_ds_agg_370.nc")
+    north_migration_df = pd.read_csv(data_dir / "boreal_migration_df_north_245.csv")
+    hlz_agg = xr.open_dataset(data_dir / "hlz_ds_agg.nc")
 
     lat_lons = [(67.56664649, 201.9054013), (56.635799, 260.051697)]
     names = ["b) Brooks Range, AK", "c) Manitoba, Canada"]
     da_list, name_list = proc.get_site_das(
-        names, lat_lons, hlz_agg_370.holdridge_agg_zone
+        names, lat_lons, hlz_agg.holdridge_agg_zone
     )
 
     plotting.plot_migration_over_sites(
-        north_migration_df_370,
+        north_migration_df,
         da_list,
         name_list,
         style["color_dict"],
@@ -176,8 +177,8 @@ def plot_figure5(data_dir, out_dir, style):
 
 
 def plot_supporting_info_figure11(data_dir, out_dir):
-    south_migration_df_370 = pd.read_csv(data_dir / "boreal_migration_df_south_370.csv")
-    plotting.plot_boundary_migration(south_migration_df_370)
+    south_migration_df = pd.read_csv(data_dir / "boreal_migration_df_south_245.csv")
+    plotting.plot_boundary_migration(south_migration_df)
     plt.savefig(out_dir / "FigureS11.png", dpi=300, bbox_inches="tight")
 
 
@@ -196,7 +197,7 @@ def plot_supporting_info_figure12(data_dir, out_dir):
 
 
 def plot_supporting_info_figure13(data_dir, out_dir):
-    dominant = xr.open_dataset(data_dir / "dominant_driver_370.nc")
+    dominant = xr.open_dataset(data_dir / "dominant_driver_245.nc")
     plotting.plot_dominant_driver(dominant.dominant_driver)
     plt.savefig(out_dir / "FigureS13.png", dpi=300, bbox_inches="tight")
 
@@ -227,7 +228,7 @@ def plot_all_figures(data_dir, out_dir, style, exclude_zones):
 def main():
     print(f"Writing figures to {PLOT_DIR}...")
     style = load_zone_style(DATA_DIR)
-    plot_all_figures(DATA_DIR, PLOT_DIR, style, HYPERTROPICAL_ZONES)
+    plot_all_figures(DATA_DIR, PLOT_DIR, style, EXCLUDE_ZONES)
     print("Done.")
 
 

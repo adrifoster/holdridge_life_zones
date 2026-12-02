@@ -6,3 +6,4 @@ plots/
 __pycache__/
 .ipynb_checkpoints/
 src/holdridge_life_zones.egg-info/
+notebooks/extra_notebooks/

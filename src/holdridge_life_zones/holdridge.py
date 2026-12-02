@@ -117,7 +117,6 @@ def get_closest_centroid(
 
 def classify_holdridge_zones(
     ds: xr.Dataset, centroid_dat: pd.DataFrame, holdridge_zones: list[str],
-    weight
 ) -> xr.DataArray:
     """Classify Holdridge Life Zones for a set of gridcells
 
@@ -164,7 +163,7 @@ def classify_holdridge_zones(
             precip_flat[is_hypertropical],
             centroid_dat,
             hypertropical=True,
-            weight=weight,
+            weight=1.0,
         )
         hzones[is_hypertropical] = lat_regions_hyper
 

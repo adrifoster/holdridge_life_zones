@@ -43,129 +43,79 @@ def get_perc_land_area(da, zone, land_area, landfrac, year, type='equals'):
     return prop_dat
 
 
-def print_prop_land_area_diff(ds, variable, y0=2000, y1=2050, y2=2095):
+def print_prop_land_area_diff(ds, variable, y1, y2):
     
     # total percent of land change
-    prop_2000_2050 = get_perc_land_change(ds[variable],
+    prop_y1_y2 = get_perc_land_change(ds[variable],
                                      ds.land_area,
                                      ds.landfrac,
-                                     y0, y1)
+                                     y1, y2)
     
-    prop_2000_2095 = get_perc_land_change(ds[variable],
-                                     ds.land_area,
-                                     ds.landfrac,
-                                     y0, y2)
-        
-    print(f"Proportion changed from {y0} - {y1}:")
-    print(f"5th: {(prop_2000_2050.quantile(0.05, dim='ensemble').values)*100.0:.0f}%")
-    print(f"25th: {(prop_2000_2050.quantile(0.25, dim='ensemble').values)*100.0:.0f}%")
-    print(f"Mean: {(prop_2000_2050.mean(dim='ensemble').values)*100.0:.0f}%")
-    print(f"SD: {(prop_2000_2050.std(dim='ensemble').values)*100.0:.0f}%")
-    print(f"75th: {(prop_2000_2050.quantile(0.75, dim='ensemble').values)*100.0:.0f}%")
-    print(f"95th: {(prop_2000_2050.quantile(0.95, dim='ensemble').values)*100.0:.0f}%")
+    print(f"Proportion changed from {y1} - {y2}:")
+    print(f"Mean: {(prop_y1_y2.mean(dim='ensemble').values)*100.0:.0f}%")
     
-    print(" ")
-    print(f"Proportion changed from {y0} - {y2}:")
-    print(f"5th: {(prop_2000_2095.quantile(0.05, dim='ensemble').values)*100.0:.0f}%")
-    print(f"25th: {(prop_2000_2095.quantile(0.25, dim='ensemble').values)*100.0:.0f}%")
-    print(f"Mean: {(prop_2000_2095.mean(dim='ensemble').values)*100.0:.0f}%")
-    print(f"SD: {(prop_2000_2095.std(dim='ensemble').values)*100.0:.0f}%")
-    print(f"75th: {(prop_2000_2095.quantile(0.75, dim='ensemble').values)*100.0:.0f}%")
-    print(f"95th: {(prop_2000_2095.quantile(0.95, dim='ensemble').values)*100.0:.0f}%")
 
-
-def print_gross_change_props(df, zone_name, y1=2050, y2=2095):
+def print_gross_change_props(df, zone_name, year):
     df_sub = df[df.zone_name == zone_name].copy()
-    df_y1 = df_sub[df_sub.year == y1].copy()
-    df_y2 = df_sub[df_sub.year == y2].copy()
+    df_year = df_sub[df_sub.year == year].copy()
         
-    print(f"Proportion gained from 2000 - 2050:")
-    print(f"5th: {(df_y1.prop_gain_p05.values[0]):.0f}%")
-    print(f"Mean: {(df_y1.prop_gain_mean.values[0]):.0f}%")
-    print(f"95th: {(df_y1.prop_gain_p95.values[0]):.0f}%")
+    print(f"Proportion gained from 2000 - {year}:")
+    print(f"Mean: {(df_year.prop_gain_mean.values[0]):.0f}%")
     
     print(" ")
-    print(f"Proportion lost from 2000 - 2050:")
-    print(f"5th: {(df_y1.prop_loss_p05.values[0]):.0f}%")
-    print(f"Mean: {(df_y1.prop_loss_mean.values[0]):.0f}%")
-    print(f"95th: {(df_y1.prop_loss_p95.values[0]):.0f}%")
+    print(f"Proportion lost from 2000 - {year}:")
+    print(f"Mean: {(df_year.prop_loss_mean.values[0]):.0f}%")
     
-    print("------------------------------------------------")
-    
-    print(f"Proportion gained from 2000 - 2095:")
-    print(f"5th: {(df_y2.prop_gain_p05.values[0]):.0f}%")
-    print(f"Mean: {(df_y2.prop_gain_mean.values[0]):.0f}%")
-    print(f"95th: {(df_y2.prop_gain_p95.values[0]):.0f}%")
-    
-    print(" ")
-    print(f"Proportion lost from 2000 - 2095:")
-    print(f"5th: {(df_y2.prop_loss_p05.values[0]):.0f}%")
-    print(f"Mean: {(df_y2.prop_loss_mean.values[0]):.0f}%")
-    print(f"95th: {(df_y2.prop_loss_p95.values[0]):.0f}%")
 
-
-def print_prop_land_area(ds, variable, zone, y1=2050, y2=2095, type='equals'):
+def print_prop_land_area(ds, variable, zone, year, type='equals'):
     
     # total percent of land change
-    prop_2050 = get_perc_land_area(ds[variable], zone,
+    prop_year = get_perc_land_area(ds[variable], zone,
                                      ds.land_area,
                                      ds.landfrac,
-                                     y1, type=type)
+                                     year, type=type)
+
+    print(f"Proportion by {year}:")
+    print(f"Mean: {(prop_year.mean(dim='ensemble').values)*100.0:.0f}%")
     
-    prop_2100 = get_perc_land_area(ds[variable], zone,
-                                     ds.land_area,
-                                     ds.landfrac,
-                                     y2, type=type)
 
-    print(f"Proportion by {y1}:")
-    print(f"5th: {(prop_2050.quantile(0.5, dim='ensemble').values)*100.0:.0f}%")
-    print(f"Mean: {(prop_2050.mean(dim='ensemble').values)*100.0:.0f}%")
-    print(f"95th: {(prop_2050.quantile(0.95, dim='ensemble').values)*100.0:.0f}%")
-    print(f"SD: {(prop_2050.std(dim='ensemble').values)*100.0:.0f}%")
-    
-    print(" ")
-    print(f"Proportion by {y2}:")
-    print(f"5th: {(prop_2100.quantile(0.5, dim='ensemble').values)*100.0:.0f}%")
-    print(f"Mean: {(prop_2100.mean(dim='ensemble').values)*100.0:.0f}%")
-    print(f"95th: {(prop_2100.quantile(0.95, dim='ensemble').values)*100.0:.0f}%")
-    print(f"SD: {(prop_2100.std(dim='ensemble').values)*100.0:.0f}%")
-
-
-def print_change_props(df, zone_name):
+def print_change_props(df, zone_name, year):
     df_sub = df[df.zone_name == zone_name].copy()
-    df_2050 = df_sub[df_sub.period == 2050]
-    df_2095 = df_sub[df_sub.period == 2095]
-    sd_2050 = df_2050.prop_change.std()
-    sd_2095 = df_2095.prop_change.std()
+    df_year = df_sub[df_sub.period == year]
     
-    print(f"Proportion changed from 2000 - 2050:")
-    print(f"5th: {(df_2050.prop_change.quantile(0.05)):.0f}%")
-    print(f"Mean: {(df_2050.prop_change.mean()):.0f}%")
-    print(f"95th: {(df_2050.prop_change.quantile(0.95)):.0f}%")
-    print(f"SD: {(sd_2050):.0f}%")
+    print(f"Proportion changed from 2000 - {year}:")
+    print(f"Mean: {(df_year.prop_change.mean()):.0f}%")
     
-    print(" ")
-    print(f"Proportion changed from 2050 - 2100:")
-    print(f"5th: {(df_2095.prop_change.quantile(0.05)):.0f}%")
-    print(f"Mean: {(df_2095.prop_change.mean()):.0f}%")
-    print(f"95th: {(df_2095.prop_change.quantile(0.95)):.0f}%")
-    print(f"SD: {(sd_2095):.0f}%")
     
 def slope_to_pct(trend):
     """Convert a log2-space linear trend to percent change: (2^slope - 1)·100."""
     return (2**trend - 1) * 100
 
-def get_total_avoidable(da_high, da_low, y1, y2, area, landfrac):
-    da_high_y1 = da_high.sel(year=y1)
-    da_high_y2 = da_high.sel(year=y2)
-    shifted_high = da_high_y1 != da_high_y2
+def get_total_avoidable(da_a, da_b, y1, y2, area, landfrac):
 
-    da_low_y1 = da_low.sel(year=y1)
-    da_low_y2 = da_low.sel(year=y2)
-    shifted_low = da_low_y1 != da_low_y2
+    valid = (landfrac > 0.0) & (landfrac.lat > ANTARCTICA_LAT)
+    
+    da_a_y1 = da_a.sel(year=y1)
+    da_a_y2 = da_a.sel(year=y2)
+    
+    da_b_y1 = da_b.sel(year=y1)
+    da_b_y2 = da_b.sel(year=y2)
+    
+    shifted_a = (da_a_y1 != da_a_y2) & valid
+    shifted_b = (da_b_y1 != da_b_y2) & valid
 
-    avoidable = shifted_high & ~shifted_low & (landfrac > 0.0) & (landfrac.lat > ANTARCTICA_LAT)
+    only_a = (shifted_a) & (~shifted_b) & (valid)
 
-    area_high = (shifted_high * area).sum(dim=["lat", "lon"]).values
-    area_avoided = (avoidable * area).sum(dim=["lat", "lon"]).values
-    return area_avoided / area_high * 100
+    dims = ["lat", "lon"]
+
+    tot_a = (shifted_a * area).sum(dim=dims).values
+    tot_b = (shifted_b * area).sum(dim=dims).values
+    tot_only = (only_a * area).sum(dim=dims).values
+    tot_land = (valid * area).sum(dims).values
+    return {
+        "pct_of_a_shifts_not_in_b": 100 * tot_only / tot_a,
+        "pct_of_land":              100 * tot_only / tot_land,
+        "pct_of_b_shifts":          100 * tot_only / tot_b,
+        "pct_a": 100 * tot_a / tot_land,
+        "pct_b": 100 * tot_b / tot_land,
+    }

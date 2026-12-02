@@ -29,7 +29,7 @@ def map_to_int(da: xr.DataArray, labels: list[str]) -> xr.DataArray:
 
     return zones
 
-def load_zone_style(data_dir: str | Path) -> dict:
+def load_zone_style(data_dir: str | Path, type='aggregated') -> dict:
     """Load consolidated-zone colors and labels for figures.
     
     Args:
@@ -40,17 +40,30 @@ def load_zone_style(data_dir: str | Path) -> dict:
 
     """
     df = pd.read_csv(os.path.join(data_dir, "holdridge_zones.csv"))
-    aggregated = (
-        df[["aggregated_zone", "aggregated_zone_index", "aggregated_color"]]
-        .drop_duplicates()
-        .sort_values("aggregated_zone_index")
-    )
-    zones = aggregated["aggregated_zone"].to_numpy()
-    colors = aggregated["aggregated_color"].to_numpy()
-    idx = np.arange(len(colors))
+    if type == 'aggregated':
+        aggregated = (
+            df[["aggregated_zone", "aggregated_zone_index", "aggregated_color"]]
+            .drop_duplicates()
+            .sort_values("aggregated_zone_index")
+        )
+        zones = aggregated["aggregated_zone"].to_numpy()
+        colors = aggregated["aggregated_color"].to_numpy()
+        idx = np.arange(len(colors))
+    else:
+        full = (
+            df[["holdridge_zone", "holdridge_zone_index", "color"]]
+            .drop_duplicates()
+            .sort_values("holdridge_zone_index")
+        )
+        zones = full["holdridge_zone"].to_numpy()
+        colors = full["color"].to_numpy()
+        idx = np.arange(len(colors))
+
     return {
         "zones": zones,
         "colors": colors,
         "color_dict": dict(zip(idx, colors)),
         "label_dict": dict(zip(idx, zones)),
     }
+
+    

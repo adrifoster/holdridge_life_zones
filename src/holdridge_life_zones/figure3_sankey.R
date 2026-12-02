@@ -5,7 +5,8 @@ library(ggplot2)
 args = commandArgs(trailingOnly = TRUE)
 
 data_dir = args[1]
-out_dir  = args[2]
+in_file = args[2]
+out_dir  = args[3]
 
 get_dat_long = function(file_name, zones, target_column){
   
@@ -60,7 +61,7 @@ plot_sankey = function(file_name, zones, color_map, use_labels=FALSE,
   
 }
 
-data_file_name = file.path(data_dir, 'transition_summary_370.csv')
+data_file_name = file.path(data_dir, in_file)
 holdridge_zone_file = file.path(data_dir, 'holdridge_zones.csv')
 
 holdridge_zones = read.csv(holdridge_zone_file) %>%

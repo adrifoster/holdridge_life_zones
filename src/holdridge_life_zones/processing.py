@@ -583,7 +583,7 @@ def last_persistent_zone_metrics(da, min_years=10):
             vals, lens, starts = rle_int(series)
 
             # indices of runs that meet persistence requirement
-            persistence_mask = lens > min_years
+            persistence_mask = lens >= min_years
             idxs = np.where(persistence_mask)[0]
 
             if idxs.size == 0:
