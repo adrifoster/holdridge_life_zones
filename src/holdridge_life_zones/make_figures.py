@@ -145,7 +145,7 @@ def plot_figure3(data_dir, out_dir):
 
 def plot_figure4(data_dir, out_dir):
     prob = xr.open_dataset(data_dir / "prob_persistent_shifts_245.nc")
-    decades = [2000, 2020, 2040, 2060, 2080, 2100]
+    decades = [2000, 2020, 2040, 2060, 2080, 2095]
     plotting.plot_persistent_zone_changes(prob.prob, decades)
     plt.savefig(out_dir / "Figure4.png", dpi=300, bbox_inches="tight")
 
@@ -165,7 +165,7 @@ def plot_SI_figure13(data_dir, out_dir):
 
 def plot_figure5(data_dir, out_dir, style):
     north_migration_df = pd.read_csv(data_dir / "boreal_migration_df_north_245.csv")
-    hlz_agg = xr.open_dataset(data_dir / "hlz_ds_agg.nc")
+    hlz_agg = xr.open_dataset(data_dir / "hlz_ds_agg_245.nc")
 
     lat_lons = [(67.56664649, 201.9054013), (56.635799, 260.051697)]
     names = ["b) Brooks Range, AK", "c) Manitoba, Canada"]
