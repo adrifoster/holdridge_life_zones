@@ -42,7 +42,8 @@ def plot_figure2(data_dir, out_dir, style, exclude_zones):
     land_area_means = pd.read_csv(data_dir / "net_means_245.csv")
     gross_means = pd.read_csv(data_dir / "gross_means_245.csv")
     plotting.plot_land_area_change(
-        land_area_means, gross_means, style["zones"], exclude_zones
+        land_area_means, gross_means, style["zones"], exclude_zones,
+        ymin=-75, ymax=85
     )
     plt.savefig(out_dir / "Figure2.png", dpi=300, bbox_inches="tight")
 
@@ -135,7 +136,7 @@ def plot_figure3(data_dir, out_dir):
     in_file = 'transition_summary_245.csv'
     try:
         subprocess.run(
-            ["Rscript", str(Path(__file__).parent / "figure3_sankey.R"), str(data_dir), str(in_file), str(out_dir)],
+            ["Rscript", str(Path(__file__).parent / "figure3_sankey.R"), str(data_dir), str(in_file), str(out_dir), 'Figure3.png'],
             check=True
         )
     except FileNotFoundError:
@@ -209,6 +210,105 @@ def plot_SI_figure16(data_dir, out_dir):
     plt.savefig(out_dir / "FigureS16.png", dpi=300, bbox_inches="tight")
 
 
+def plot_SI_figure17(data_dir, out_dir, style):
+    zones = [
+        xr.open_dataarray(data_dir / f"modal_zone_370_{yr}.nc")
+        for yr in (2000, 2050, 2095)
+    ]
+    plotting.plot_multi_holdridge(
+        zones,
+        ["a) 2000", "b) 2050", "c) 2095"],
+        style["colors"],
+        highlight_no_analog=True,
+    )
+    plt.savefig(out_dir / "FigureS17.png", dpi=300, bbox_inches="tight")
+
+
+def plot_SI_figure18(data_dir, out_dir, style):
+    hlz_agg_average_126 = xr.open_dataset(data_dir / "hlz_ds_agg_126_average.nc")
+    zones = [
+        hlz_agg_average_126.holdridge_agg_zone.sel(year=yr)
+        for yr in (2000, 2050, 2095)
+    ]
+    plotting.plot_multi_holdridge(
+        zones,
+        ["a) 2000", "b) 2050", "c) 2095"],
+        style["colors"],
+        highlight_no_analog=True,
+    )
+    plt.savefig(out_dir / "FigureS18.png", dpi=300, bbox_inches="tight")
+
+
+def plot_SI_figure19(data_dir, out_dir, style, exclude_zones):
+    land_area_means = pd.read_csv(data_dir / "net_means_370.csv")
+    gross_means = pd.read_csv(data_dir / "gross_means_370.csv")
+    plotting.plot_land_area_change(
+        land_area_means, gross_means, style["zones"], exclude_zones,
+    )
+    plt.savefig(out_dir / "FigureS19.png", dpi=300, bbox_inches="tight")
+
+
+def plot_SI_figure20(data_dir, out_dir, style, exclude_zones):
+    land_area_means = pd.read_csv(data_dir / "net_means_126.csv")
+    gross_means = pd.read_csv(data_dir / "gross_means_126.csv")
+    plotting.plot_land_area_change(
+        land_area_means, gross_means, style["zones"], exclude_zones,
+        print_error_bars=False,
+    )
+    plt.savefig(out_dir / "FigureS20.png", dpi=300, bbox_inches="tight")
+
+
+def plot_SI_figure21(data_dir, out_dir):
+    in_file = 'transition_summary_370.csv'
+    try:
+        subprocess.run(
+            ["Rscript", str(Path(__file__).parent / "figure3_sankey.R"), str(data_dir), str(in_file), str(out_dir), 'FigureS21.png'],
+            check=True
+        )
+    except FileNotFoundError:
+        print("WARNING: Rscript not found; skipping Figure 3 (Sankey). "
+              "Install R or run figure3_sankey.R manually.")
+
+
+def plot_SI_figure22(data_dir, out_dir):
+    in_file = 'transition_summary_126.csv'
+    try:
+        subprocess.run(
+            ["Rscript", str(Path(__file__).parent / "figure3_sankey.R"), str(data_dir), str(in_file), str(out_dir), 'FigureS22.png'],
+            check=True
+        )
+    except FileNotFoundError:
+        print("WARNING: Rscript not found; skipping Figure 3 (Sankey). "
+              "Install R or run figure3_sankey.R manually.")
+
+
+def plot_SI_figure23(data_dir, out_dir):
+    prob = xr.open_dataset(data_dir / "prob_persistent_shifts_370.nc")
+    decades = [2000, 2020, 2040, 2060, 2080, 2095]
+    plotting.plot_persistent_zone_changes(prob.prob, decades)
+    plt.savefig(out_dir / "FigureS23.png", dpi=300, bbox_inches="tight")
+
+
+def plot_SI_figure24(data_dir, out_dir, style):
+    north_migration_df = pd.read_csv(data_dir / "boreal_migration_df_north_370.csv")
+    hlz_agg = xr.open_dataset(data_dir / "hlz_ds_agg_370.nc")
+
+    lat_lons = [(67.56664649, 201.9054013), (56.635799, 260.051697)]
+    names = ["b) Brooks Range, AK", "c) Manitoba, Canada"]
+    da_list, name_list = proc.get_site_das(
+        names, lat_lons, hlz_agg.holdridge_agg_zone
+    )
+
+    plotting.plot_migration_over_sites(
+        north_migration_df,
+        da_list,
+        name_list,
+        style["color_dict"],
+        style["label_dict"],
+    )
+    plt.savefig(out_dir / "FigureS24.png", dpi=300, bbox_inches="tight")
+
+
 def plot_all_figures(data_dir, out_dir, style, exclude_zones):
 
     # main figures
@@ -231,6 +331,14 @@ def plot_all_figures(data_dir, out_dir, style, exclude_zones):
     plot_SI_figure14(data_dir, out_dir)
     plot_SI_figure15(data_dir, out_dir)
     plot_SI_figure16(data_dir, out_dir)
+    plot_SI_figure17(data_dir, out_dir, style)
+    plot_SI_figure18(data_dir, out_dir, style)
+    plot_SI_figure19(data_dir, out_dir, style, exclude_zones)
+    plot_SI_figure20(data_dir, out_dir, style, exclude_zones)
+    plot_SI_figure21(data_dir, out_dir)
+    plot_SI_figure22(data_dir, out_dir)
+    plot_SI_figure23(data_dir, out_dir)
+    plot_SI_figure24(data_dir, out_dir, style)
 
 
 def main():

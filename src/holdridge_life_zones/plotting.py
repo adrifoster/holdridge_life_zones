@@ -206,8 +206,6 @@ def plot_multi_holdridge(
 
 def plot_prop_change(df_prop: pd.DataFrame, zones: list[str], exclude_zones: list[str]):
 
-    df_prop = df_prop[df_prop.zone_name != "boreal desert"].copy()
-
     df_prop_filtered = df_prop[~df_prop["zone_name"].isin(exclude_zones)].copy()
     order_prop = [z for z in zones if z in df_prop_filtered["zone_name"].values]
 
@@ -274,6 +272,8 @@ def plot_land_area_change(
     gross_means: pd.DataFrame,
     zones: list[str],
     hypertropical_zones: list[str],
+    ymin=-85, ymax=100,
+    print_error_bars=True,
 ):
 
     net_means = net_means[net_means.zone_name != "boreal desert"].copy()
@@ -302,26 +302,28 @@ def plot_land_area_change(
         ax=ax1,
         hue="period",
     )
-    for bar in ax1.patches:
-        x = bar.get_x() + bar.get_width() / 2
-        y = bar.get_height()
-        match = net_means[np.isclose(net_means["area_mean"], y, atol=1e-5)]
-        if not match.empty:
-            row = match.iloc[0]
-            lower = np.maximum(0, row["area_mean"] - row["area_p05"])
-            upper = np.maximum(0, row["area_p95"] - row["area_mean"])
-            ax1.errorbar(
-                x=x,
-                y=y,
-                yerr=np.array([[lower], [upper]]),
-                fmt="none",
-                ecolor="k",
-                elinewidth=1.5,
-                capsize=2,
-            )
+    if print_error_bars:
+        for bar in ax1.patches:
+            x = bar.get_x() + bar.get_width() / 2
+            y = bar.get_height()
+            match = net_means[np.isclose(net_means["area_mean"], y, atol=1e-5)]
+            if not match.empty:
+                row = match.iloc[0]
+                lower = np.maximum(0, row["area_mean"] - row["area_p05"])
+                upper = np.maximum(0, row["area_p95"] - row["area_mean"])
+                ax1.errorbar(
+                    x=x,
+                    y=y,
+                    yerr=np.array([[lower], [upper]]),
+                    fmt="none",
+                    ecolor="k",
+                    elinewidth=1.5,
+                    capsize=2,
+                )
 
     ax1.set_ylabel("Total Land Area (km$^2$ x10$^6$)", fontsize=11)
     ax1.set_xlabel(None)
+    ax1.set_ylim(0, 25)
 
     gross_periods = gross_means_filtered["year"].unique()
     n_periods = len(gross_periods)
@@ -338,41 +340,62 @@ def plot_land_area_change(
         offset = (i - (n_periods - 1) / 2) * bar_width
         color = _YEAR_PALETTE[period]
 
-        loss_err = [
-            (df_p["prop_loss_mean"] - df_p["prop_loss_p05"]).abs(),
-            (df_p["prop_loss_p95"] - df_p["prop_loss_mean"]).abs(),
-        ]
-        gain_err = [
-            (df_p["prop_gain_mean"] - df_p["prop_gain_p05"]).abs(),
-            (df_p["prop_gain_p95"] - df_p["prop_gain_mean"]).abs(),
-        ]
+        if print_error_bars:
 
-        ax2.bar(
-            x_pos + offset,
-            df_p["prop_loss_mean"],
-            width=bar_width,
-            yerr=loss_err,
-            color=color,
-            hatch="//",
-            edgecolor="white",
-            capsize=2,
-            error_kw={"elinewidth": 1, "alpha": 0.7},
-        )
-        ax2.bar(
-            x_pos + offset,
-            df_p["prop_gain_mean"],
-            width=bar_width,
-            yerr=gain_err,
-            color=color,
-            edgecolor="white",
-            capsize=2,
-            error_kw={"elinewidth": 1, "alpha": 0.7},
-        )
+            loss_err = [
+                (df_p["prop_loss_mean"] - df_p["prop_loss_p05"]).abs(),
+                (df_p["prop_loss_p95"] - df_p["prop_loss_mean"]).abs(),
+            ]
+            gain_err = [
+                (df_p["prop_gain_mean"] - df_p["prop_gain_p05"]).abs(),
+                (df_p["prop_gain_p95"] - df_p["prop_gain_mean"]).abs(),
+            ]
+    
+            ax2.bar(
+                x_pos + offset,
+                df_p["prop_loss_mean"],
+                width=bar_width,
+                yerr=loss_err,
+                color=color,
+                hatch="//",
+                edgecolor="white",
+                capsize=2,
+                error_kw={"elinewidth": 1, "alpha": 0.7},
+            )
+            ax2.bar(
+                x_pos + offset,
+                df_p["prop_gain_mean"],
+                width=bar_width,
+                yerr=gain_err,
+                color=color,
+                edgecolor="white",
+                capsize=2,
+                error_kw={"elinewidth": 1, "alpha": 0.7},
+            )
+        else:
+            ax2.bar(
+                x_pos + offset,
+                df_p["prop_loss_mean"],
+                width=bar_width,
+                color=color,
+                hatch="//",
+                edgecolor="white",
+                capsize=2,
+            )
+            ax2.bar(
+                x_pos + offset,
+                df_p["prop_gain_mean"],
+                width=bar_width,
+                color=color,
+                edgecolor="white",
+                capsize=2,
+            )
     ax2.axhline(0, color="black", linewidth=0.8)
     ax2.set_ylabel(
         "Percent Land Area \n Change from 2000 (%) \n (gross shifts)", fontsize=11
     )
     ax2.set_xlabel(None)
+    ax2.set_ylim(ymin, ymax)
 
     loss_gain_handles = [
         Patch(facecolor="white", edgecolor="black", label="gain"),
@@ -849,8 +872,6 @@ def plot_avoidables(classification_das, titles):
 
 def plot_year_of_emergence(da, cmap, mask):
 
-    # cmap = plt.get_cmap('YlOrRd')
-
     figure, ax = plt.subplots(
         1,
         1,
@@ -1270,8 +1291,8 @@ def draw_boundary_migration(
 def plot_boundary_migration(migration_df, plot_type="normal",
                             smoothed_members=None, standard_members=None):
     fig, ax = plt.subplots(figsize=(8, 5))
-    draw_boundary_migration(ax, migration_df, plot_type,
-                            smoothed_members, standard_members)
+    draw_boundary_migration(ax, migration_df, plot_type, 
+                            smoothed_members, standard_members,)
     plt.tight_layout()
 
 def plot_migration_over_sites(
@@ -1384,52 +1405,55 @@ def plot_trend(
     hatch_color="gray",
     extend_type="max",
 ):
-    plt.rcParams["hatch.color"] = hatch_color
-    plt.rcParams["hatch.linewidth"] = 1
+    #plt.rcParams["hatch.color"] = hatch_color
+    #plt.rcParams["hatch.linewidth"] = 1
 
-    if isinstance(das, xr.DataArray):
-        das = [das]
-        labels = [labels]
-        units = [units]
-        cmaps = [cmaps]
-        masks = [masks]
-        if panel_labels is not None:
-            panel_labels = [panel_labels]
+    hatch_style = {"hatch.color": hatch_color, "hatch.linewidth": 1}
+    with plt.rc_context(hatch_style):
 
-    nrows = len(das)
-    fig, axes = plt.subplots(
-        nrows,
-        1,
-        figsize=(7, 4.5 * nrows),
-        subplot_kw=dict(projection=ccrs.Robinson()),
-        layout="compressed",
-    )
-    axes = [axes] if nrows == 1 else axes.flatten()
-    if masks is None:
-        masks = [None] * nrows
-
-    for i, ax in enumerate(axes):
-        pcm = map_function(ax, das[i], None, cmap=cmaps[i], vmin=vmin, vmax=vmax)
-        cbar = fig.colorbar(
-            pcm, ax=ax, shrink=0.5, orientation="horizontal", extend=extend_type
+        if isinstance(das, xr.DataArray):
+            das = [das]
+            labels = [labels]
+            units = [units]
+            cmaps = [cmaps]
+            masks = [masks]
+            if panel_labels is not None:
+                panel_labels = [panel_labels]
+    
+        nrows = len(das)
+        fig, axes = plt.subplots(
+            nrows,
+            1,
+            figsize=(7, 4.5 * nrows),
+            subplot_kw=dict(projection=ccrs.Robinson()),
+            layout="compressed",
         )
-        lab = f"{labels[i]} Change ({units[i]})"
-        cbar.set_label(lab, size=12, fontweight="bold")
-        ax.gridlines(draw_labels=False, dms=True, x_inline=False, y_inline=False)
-        ax.set_extent([-180, 180, -60, 89], crs=ccrs.PlateCarree())
-        if panel_labels is not None:
-            ax.set_title(panel_labels[i], loc="left", fontweight="bold")
-
-        if masks[i] is not None:
-            ax.contourf(
-                masks[i].lon,
-                masks[i].lat,
-                masks[i],
-                levels=[0.5, 1.5],
-                hatches=["////"],
-                colors="none",
-                transform=ccrs.PlateCarree(),
+        axes = [axes] if nrows == 1 else axes.flatten()
+        if masks is None:
+            masks = [None] * nrows
+    
+        for i, ax in enumerate(axes):
+            pcm = map_function(ax, das[i], None, cmap=cmaps[i], vmin=vmin, vmax=vmax)
+            cbar = fig.colorbar(
+                pcm, ax=ax, shrink=0.5, orientation="horizontal", extend=extend_type
             )
+            lab = f"{labels[i]} Change ({units[i]})"
+            cbar.set_label(lab, size=12, fontweight="bold")
+            ax.gridlines(draw_labels=False, dms=True, x_inline=False, y_inline=False)
+            ax.set_extent([-180, 180, -60, 89], crs=ccrs.PlateCarree())
+            if panel_labels is not None:
+                ax.set_title(panel_labels[i], loc="left", fontweight="bold")
+    
+            if masks[i] is not None:
+                ax.contourf(
+                    masks[i].lon,
+                    masks[i].lat,
+                    masks[i],
+                    levels=[0.5, 1.5],
+                    hatches=["////"],
+                    colors="none",
+                    transform=ccrs.PlateCarree(),
+                )
 
 
 def plot_prop_land_area_prob(df_ssp2, df_ssp3):
@@ -1600,8 +1624,8 @@ def plot_avoidance_combined(classification_da, df, title=""):
 
     labels = {
         0: "stable",
-        1: "avoidable with moderate mitigation:\n shifts under SSP3-7.0 only",
-        2: "avoidable only with strong mitigation:\n shifts under SSP2-4.5 and SSP3-7.0",
+        1: "avoidable under SSP1-2.6 and SSP2-4.5:\n shifts under SSP3-7.0 only",
+        2: "avoidable under SSP1-2.6:\n shifts under SSP2-4.5 and SSP3-7.0",
         3: "committed: shifts under all scenarios\n (SSP1-2.6, SSP2-4.5, SSP3-7.0)",
         4: "other",
     }
@@ -1614,6 +1638,7 @@ def plot_avoidance_combined(classification_da, df, title=""):
         bbox_to_anchor=(1.0, 0.5),
         loc="center left",
         borderaxespad=0.0,
+        fontsize=16,
         frameon=True,
     )
 
@@ -1632,7 +1657,7 @@ def plot_avoidables_3way(classification_da, title, ax, cmap):
 def plot_avoidance_bars(df, ax):
 
     df = df[df.zone != "boreal desert"].copy()
-    df["zone"] = df["zone"].replace({"polar desert": "arctic & alpine \ndesert"})
+    df["zone"] = df["zone"].replace({"arctic & alpine desert": "arctic & alpine \ndesert"})
 
     colors = ["#277AC8", "#f39c12", "#951B1E"]
 
@@ -1657,12 +1682,12 @@ def plot_avoidance_bars(df, ax):
     )
 
     ax.set_xticks(x)
-    ax.set_xticklabels(df["zone"], rotation=45, ha="right")
-    ax.set_ylabel("Proportion of Zonal Land Area (%)", fontsize=11)
+    ax.set_xticklabels(df["zone"], rotation=45, ha="right", rotation_mode="anchor")
+    ax.set_ylabel("Proportion of Zonal Land Area (%)", fontsize=14)
     ax.set_ylim(0, 100)
     ax.xaxis.set_minor_locator(plt.MultipleLocator(5))
     ax.yaxis.set_minor_locator(plt.MultipleLocator(2.5))
-    ax.tick_params(axis="both", which="major", labelsize=10, direction="out")
+    ax.tick_params(axis="both", which="major", labelsize=14, direction="out")
     ax.tick_params(axis="both", which="minor", direction="out")
 
     ax.spines["top"].set_visible(False)

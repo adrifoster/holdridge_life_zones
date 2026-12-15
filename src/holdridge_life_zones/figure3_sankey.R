@@ -7,6 +7,7 @@ args = commandArgs(trailingOnly = TRUE)
 data_dir = args[1]
 in_file = args[2]
 out_dir  = args[3]
+out_file = args[4]
 
 get_dat_long = function(file_name, zones, target_column){
   
@@ -75,7 +76,7 @@ color_map = color_map[!duplicated(names(color_map))]
 
 zones = unique(holdridge_zones$aggregated_zone)
 
-png(file.path(out_dir, 'Figure3.png'), height=8, width=7, res=300, units='in')
+png(file.path(out_dir, out_file), height=8, width=7, res=300, units='in')
 print(plot_sankey(data_file_name, zones, color_map))
 dev.off()
 
